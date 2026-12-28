@@ -1,0 +1,414 @@
+import { useCallback, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { resumeChat, streamChat, type ClientToolResult, type ServerEvent, type ToolCallInfo } from '../api';
+import { executeDeviceTool } from '../calendar';
+import { colors } from '../theme';
+
+interface ToolStep {
+  id: string;
+  name: string;
+  args?: Record<string, unknown>;
+  ok?: boolean;
+  summary?: string;
+}
+
+interface ChatItem {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  tools: ToolStep[];
+  status: 'streaming' | 'done' | 'error';
+  error?: string;
+  latencyMs?: number;
+  steps?: number;
+  llm?: string;
+}
+
+const TOOL_LABELS: Record<string, string> = {
+  create_reminder: '创建提醒',
+  create_calendar_event: '创建日程',
+  list_today_schedule: '查询日程',
+};
+
+const SUGGESTIONS = ['今天有什么安排', '明天下午三点和张总开会', '提醒我今晚八点吃药'];
+
+let seq = 0;
+const nextId = (prefix: string) => `${prefix}_${Date.now()}_${seq++}`;
+
+export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => void }) {
+  const [items, setItems] = useState<ChatItem[]>([]);
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const sessionIdRef = useRef(`sess_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`);
+  const listRef = useRef<FlatList<ChatItem>>(null);
+
+  const scrollToEnd = useCallback(() => {
+    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+  }, []);
+
+  const patchAssistant = useCallback((assistantId: string, patch: (item: ChatItem) => ChatItem) => {
+    setItems((prev) => prev.map((it) => (it.id === assistantId ? patch(it) : it)));
+  }, []);
+
+  const send = useCallback(
+    async (raw?: string) => {
+      const message = (raw ?? input).trim();
+      if (!message || sending) return;
+      setInput('');
+      setSending(true);
+
+      const assistantId = nextId('a');
+      setItems((prev) => [
+        ...prev,
+        { id: nextId('u'), role: 'user', text: message, tools: [], status: 'done' },
+        { id: assistantId, role: 'assistant', text: '', tools: [], status: 'streaming' },
+      ]);
+      scrollToEnd();
+
+      let toolUsed = false;
+      let pendingRunId: string | null = null;
+      let pendingCalls: ToolCallInfo[] = [];
+
+      const onEvent = (ev: ServerEvent) => {
+        switch (ev.type) {
+          case 'meta':
+            patchAssistant(assistantId, (it) => ({ ...it, llm: ev.llm }));
+            break;
+          case 'delta':
+            patchAssistant(assistantId, (it) => ({ ...it, text: it.text + ev.text }));
+            scrollToEnd();
+            break;
+          case 'tool_call':
+            toolUsed = true;
+            patchAssistant(assistantId, (it) => ({
+              ...it,
+              tools: [...it.tools, { id: ev.id, name: ev.name, args: ev.arguments }],
+            }));
+            scrollToEnd();
+            break;
+          case 'tool_pending':
+            pendingRunId = ev.runId;
+            pendingCalls = ev.calls;
+            break;
+          case 'tool_result':
+            patchAssistant(assistantId, (it) => ({
+              ...it,
+              tools: it.tools.map((t) => (t.id === ev.id ? { ...t, ok: ev.ok, summary: ev.summary } : t)),
+            }));
+            break;
+          case 'done':
+            patchAssistant(assistantId, (it) => ({
+              ...it,
+              status: 'done',
+              latencyMs: ev.latencyMs,
+              steps: ev.steps,
+            }));
+            break;
+          case 'error':
+            patchAssistant(assistantId, (it) => ({ ...it, status: 'error', error: ev.message }));
+            break;
+        }
+      };
+
+      try {
+        await streamChat({ sessionId: sessionIdRef.current, message, onEvent });
+
+        // 工具在手机端执行（读写系统日历）；执行完把结果回传，让服务端继续本轮 Agent 循环
+        let guard = 0;
+        while (pendingRunId && pendingCalls.length > 0 && guard < 5) {
+          guard += 1;
+          const runId = pendingRunId;
+          const calls = pendingCalls;
+          pendingRunId = null;
+          pendingCalls = [];
+          const results: ClientToolResult[] = [];
+          for (const call of calls) {
+            const result = await executeDeviceTool(call.id, call.name, call.arguments);
+            results.push(result);
+            patchAssistant(assistantId, (it) => ({
+              ...it,
+              tools: it.tools.map((t) => (t.id === call.id ? { ...t, ok: result.ok, summary: result.summary } : t)),
+            }));
+            if (result.ok) onScheduleChanged();
+          }
+          await resumeChat({ runId, results, onEvent });
+        }
+
+        patchAssistant(assistantId, (it) => (it.status === 'streaming' ? { ...it, status: 'done' } : it));
+        if (toolUsed) onScheduleChanged();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '请求失败，请检查网络或后端是否已启动';
+        patchAssistant(assistantId, (it) => {
+          const partial = it.text || (it.tools.length > 0 ? it.tools.map((t) => t.summary).filter(Boolean).join('\n') : '');
+          return {
+            ...it,
+            status: 'error',
+            error: msg,
+            text: partial ? `${partial}\n\n（请求中断：${msg}）` : '',
+          };
+        });
+      } finally {
+        setSending(false);
+        scrollToEnd();
+      }
+    },
+    [input, sending, patchAssistant, scrollToEnd, onScheduleChanged],
+  );
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.flex}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 96 : 0}
+    >
+      <FlatList
+        ref={listRef}
+        data={items}
+        keyExtractor={(it) => it.id}
+        style={styles.flex}
+        contentContainerStyle={[styles.listContent, items.length === 0 && styles.listContentEmpty]}
+        onContentSizeChange={scrollToEnd}
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={<EmptyState onPick={(s) => void send(s)} />}
+        renderItem={({ item }) => <MessageBubble item={item} />}
+      />
+
+      <View style={styles.inputBar}>
+        <TextInput
+          style={styles.input}
+          value={input}
+          onChangeText={setInput}
+          placeholder="例如：明天下午三点和张总开会"
+          placeholderTextColor={colors.faint}
+          multiline
+          maxLength={500}
+          editable={!sending}
+          returnKeyType="send"
+          onSubmitEditing={() => void send()}
+        />
+        <Pressable
+          style={({ pressed }) => [
+            styles.sendBtn,
+            (sending || !input.trim()) && styles.sendBtnDisabled,
+            pressed && styles.pressed,
+          ]}
+          onPress={() => void send()}
+          disabled={sending || !input.trim()}
+        >
+          {sending ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Text style={styles.sendText}>发送</Text>
+          )}
+        </Pressable>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+function EmptyState({ onPick }: { onPick: (text: string) => void }) {
+  return (
+    <View style={styles.empty}>
+      <Text style={styles.emptyTitle}>你好，我是 Cat</Text>
+      <Text style={styles.emptyDesc}>
+        我可以帮你管理日程与提醒：说一句话，我会调用工具把事情落到日程里。
+      </Text>
+      <View style={styles.suggestions}>
+        {SUGGESTIONS.map((s) => (
+          <Pressable
+            key={s}
+            style={({ pressed }) => [styles.suggestion, pressed && styles.pressed]}
+            onPress={() => onPick(s)}
+          >
+            <Text style={styles.suggestionText}>{s}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function MessageBubble({ item }: { item: ChatItem }) {
+  if (item.role === 'user') {
+    return (
+      <View style={[styles.row, styles.rowUser]}>
+        <View style={styles.userBubble}>
+          <Text style={styles.userText}>{item.text}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  const waiting =
+    item.status === 'streaming' && item.text.length === 0 && item.tools.every((t) => t.ok !== undefined);
+
+  return (
+    <View style={[styles.row, styles.rowAssistant]}>
+      <View style={styles.assistantBubble}>
+        {item.tools.map((t) => (
+          <ToolCard key={t.id} step={t} />
+        ))}
+        {item.text.length > 0 && (
+          <Text style={[styles.assistantText, item.status === 'error' && styles.errorText]}>{item.text}</Text>
+        )}
+        {item.status === 'error' && item.error && item.text.length === 0 && (
+          <Text style={styles.errorText}>{item.error}</Text>
+        )}
+        {waiting && (
+          <View style={styles.waitingRow}>
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={styles.waitingText}>
+              {item.tools.length > 0 ? '正在整理结果…' : '思考中…'}
+            </Text>
+          </View>
+        )}
+        {item.status === 'done' && item.latencyMs != null && (
+          <Text style={styles.metaText}>
+            {item.steps && item.steps > 1 ? `Agent ${item.steps} 步 · ` : ''}
+            {(item.latencyMs / 1000).toFixed(1)}s
+          </Text>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function ToolCard({ step }: { step: ToolStep }) {
+  const label = TOOL_LABELS[step.name] ?? step.name;
+  const done = step.ok !== undefined;
+  return (
+    <View style={styles.toolCard}>
+      <View style={styles.toolHeader}>
+        <Text style={styles.toolName}>工具调用 · {label}</Text>
+        <Text
+          style={[
+            styles.toolState,
+            done ? (step.ok ? styles.toolOk : styles.toolFail) : styles.toolPending,
+          ]}
+        >
+          {done ? (step.ok ? '完成' : '失败') : '执行中'}
+        </Text>
+      </View>
+      {step.summary ? (
+        <Text style={styles.toolSummary}>{step.summary}</Text>
+      ) : step.args && Object.keys(step.args).length > 0 ? (
+        <Text style={styles.toolArgs} numberOfLines={3}>
+          {JSON.stringify(step.args)}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  pressed: { opacity: 0.7 },
+  listContent: { paddingHorizontal: 14, paddingVertical: 12, gap: 10 },
+  listContentEmpty: { flexGrow: 1, justifyContent: 'center' },
+
+  empty: { paddingHorizontal: 16, paddingBottom: 24 },
+  emptyTitle: { fontSize: 22, fontWeight: '700', color: colors.text, marginBottom: 8 },
+  emptyDesc: { fontSize: 14, lineHeight: 21, color: colors.subtext, marginBottom: 16 },
+  suggestions: { gap: 8 },
+  suggestion: {
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  suggestionText: { fontSize: 14, color: colors.text },
+
+  row: { flexDirection: 'row' },
+  rowUser: { justifyContent: 'flex-end' },
+  rowAssistant: { justifyContent: 'flex-start' },
+  userBubble: {
+    maxWidth: '82%',
+    backgroundColor: colors.userBubble,
+    borderRadius: 16,
+    borderBottomRightRadius: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  userText: { color: colors.userText, fontSize: 15, lineHeight: 22 },
+  assistantBubble: {
+    maxWidth: '92%',
+    backgroundColor: colors.card,
+    borderRadius: 16,
+    borderBottomLeftRadius: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 8,
+  },
+  assistantText: { fontSize: 15, lineHeight: 23, color: colors.text },
+  errorText: { color: colors.danger, fontSize: 14, lineHeight: 21 },
+  waitingRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  waitingText: { fontSize: 13, color: colors.subtext },
+  metaText: { fontSize: 11, color: colors.faint },
+
+  toolCard: {
+    backgroundColor: colors.toolBg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 4,
+  },
+  toolHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  toolName: { fontSize: 12, fontWeight: '600', color: colors.text },
+  toolState: { fontSize: 11, fontWeight: '600' },
+  toolOk: { color: colors.success },
+  toolFail: { color: colors.danger },
+  toolPending: { color: colors.primary },
+  toolSummary: { fontSize: 12, lineHeight: 18, color: colors.subtext },
+  toolArgs: { fontSize: 11, lineHeight: 16, color: colors.faint },
+
+  inputBar: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    paddingBottom: 10,
+    backgroundColor: colors.card,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  input: {
+    flex: 1,
+    minHeight: 42,
+    maxHeight: 110,
+    backgroundColor: colors.bg,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 10,
+    fontSize: 15,
+    color: colors.text,
+  },
+  sendBtn: {
+    minWidth: 64,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  sendBtnDisabled: { backgroundColor: '#A9BEEB' },
+  sendText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+});

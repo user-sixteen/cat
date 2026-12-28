@@ -1,0 +1,126 @@
+import { Platform } from 'react-native';
+import { fetch as expoFetch } from 'expo/fetch';
+import { API_BASE } from './config';
+
+const nativeFetch = expoFetch as unknown as typeof fetch;
+const httpFetch: typeof fetch = Platform.OS === 'web' ? fetch : nativeFetch;
+
+export interface Usage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+}
+
+export interface ClientToolResult {
+  id: string;
+  ok: boolean;
+  summary: string;
+  message?: string;
+  data?: unknown;
+}
+
+export interface ToolCallInfo {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export type ServerEvent =
+  | { type: 'meta'; sessionId: string; llm: string }
+  | { type: 'delta'; text: string }
+  | { type: 'tool_call'; id: string; name: string; arguments: Record<string, unknown> }
+  | { type: 'tool_pending'; runId: string; calls: ToolCallInfo[] }
+  | { type: 'tool_result'; id: string; name: string; ok: boolean; summary: string }
+  | { type: 'done'; latencyMs: number; steps: number; usage?: Usage }
+  | { type: 'error'; message: string };
+
+export interface Health {
+  ok: boolean;
+  llm: string;
+  mock: boolean;
+}
+
+export async function getHealth(): Promise<Health> {
+  const res = await httpFetch(`${API_BASE}/health`);
+  if (!res.ok) throw new Error(`health ${res.status}`);
+  return (await res.json()) as Health;
+}
+
+async function readSSE(res: Response, onEvent: (event: ServerEvent) => void): Promise<void> {
+  if (!res.body) throw new Error('当前环境不支持流式响应');
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const handleBlock = (block: string) => {
+    let eventName = '';
+    const dataLines: string[] = [];
+    for (const rawLine of block.split('\n')) {
+      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+      if (line.startsWith('event:')) eventName = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+    }
+    if (dataLines.length === 0) return;
+    try {
+      const payload = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
+      const type = typeof payload.type === 'string' ? payload.type : eventName;
+      if (!type) return;
+      onEvent({ ...payload, type } as unknown as ServerEvent);
+    } catch {
+      // 忽略无法解析的块
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+    let idx: number;
+    while ((idx = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      handleBlock(block);
+    }
+  }
+  if (buffer.trim()) handleBlock(buffer);
+}
+
+/** 发一条用户消息，拿到 SSE 流（可能以 tool_pending 挂起，等待客户端执行工具） */
+export async function streamChat(opts: {
+  sessionId: string;
+  message: string;
+  signal?: AbortSignal;
+  onEvent: (event: ServerEvent) => void;
+}): Promise<void> {
+  const res = await httpFetch(`${API_BASE}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({ sessionId: opts.sessionId, message: opts.message }),
+    signal: opts.signal,
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`请求失败 (${res.status}) ${detail.slice(0, 120)}`);
+  }
+  await readSSE(res, opts.onEvent);
+}
+
+/** 手机端执行完工具后，把结果回传给服务端，继续本轮 Agent 循环 */
+export async function resumeChat(opts: {
+  runId: string;
+  results: ClientToolResult[];
+  signal?: AbortSignal;
+  onEvent: (event: ServerEvent) => void;
+}): Promise<void> {
+  const res = await httpFetch(`${API_BASE}/api/chat/resume`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({ runId: opts.runId, results: opts.results }),
+    signal: opts.signal,
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`请求失败 (${res.status}) ${detail.slice(0, 120)}`);
+  }
+  await readSSE(res, opts.onEvent);
+}

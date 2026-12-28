@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "Cat",
+    "slug": "cat",
+    "scheme": "cat",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "Cat 需要访问日历，用来创建和查询你的日程与提醒。",
+          "remindersPermission": "Cat 需要访问提醒事项，用来创建和查询提醒。"
+        }
+      ]
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCalendarsUsageDescription": "Cat 需要访问日历，用来创建和查询你的日程与提醒。",
+        "NSCalendarsFullAccessUsageDescription": "Cat 需要访问日历，用来创建和查询你的日程与提醒。",
+        "NSRemindersUsageDescription": "Cat 需要访问提醒事项，用来创建和查询提醒。",
+        "NSRemindersFullAccessUsageDescription": "Cat 需要访问提醒事项，用来创建和查询提醒。"
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{$DOMAIN:your.domain.com} {
+	encode zstd gzip
+	reverse_proxy api:8787 {
+		# SSE 流式响应立即刷出
+		flush_interval -1
+	}
+}

@@ -1,0 +1,252 @@
+# Cat · 手机端个人助理 Agent（Demo）
+
+聊天 + 日程助手 demo：客户端 **Expo（React Native + TypeScript）**，后端 **Hono + Node（TypeScript）**，模型 **DeepSeek（OpenAI 兼容接口）**，**手写 Agent 循环**。
+
+- **工具在手机端执行**：App 用 `expo-calendar` 直接读写**系统日历**（Android CalendarProvider / iOS EventKit），日程会出现在系统日历和其他日历 App 里
+- 3 个工具：`create_reminder`（创建带提醒的事件）、`create_calendar_event`（创建日程）、`list_today_schedule`（查询某天日程/提醒）
+- Agent 循环是“可挂起”的两段式：服务端发现工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 把结果回传，服务端继续流式回答
+- 没配 `DEEPSEEK_API_KEY` 时自动进入**离线 mock 模式**，不花钱也能把整条链路跑通
+- 已预留阿里云 Docker 部署（Dockerfile + docker-compose + Caddy HTTPS）
+
+## 目录结构
+
+```
+.
+├── mobile/                  # Expo（React Native + TypeScript）
+│   ├── App.tsx              # 顶栏 + 标签页（对话 / 日程）
+│   ├── app.json             # 含 expo-calendar 插件与 iOS 日历权限文案
+│   ├── .env.example
+│   └── src/
+│       ├── api.ts           # fetch + SSE 解析 + /api/chat 与 /api/chat/resume
+│       ├── calendar.ts      # expo-calendar 读写系统日历 + 手机端工具执行器
+│       ├── config.ts        # API_BASE（EXPO_PUBLIC_API_BASE）
+│       ├── theme.ts
+│       └── screens/
+│           ├── ChatScreen.tsx      # 流式对话、工具卡片、执行挂起后的设备工具调用
+│           └── ScheduleScreen.tsx  # 系统日历的今日日程/提醒，可删除
+├── server/                  # Hono + Node + TypeScript
+│   ├── src/
+│   │   ├── index.ts         # 路由：/health /api/chat /api/chat/resume
+│   │   ├── agent.ts         # 可挂起的 Agent 循环（startRun / resumeRun，≤5 步）
+│   │   ├── tools.ts         # 3 个工具的 Schema（执行在手机端）
+│   │   ├── time.ts          # 北京时间处理
+│   │   └── llm/
+│   │       ├── deepseek.ts  # DeepSeek 流式 + tool_calls 解析
+│   │       ├── mock.ts      # 无 Key 时的规则模拟
+│   │       └── index.ts
+│   ├── Dockerfile
+│   ├── .dockerignore
+│   └── .env.example
+├── deploy/Caddyfile         # HTTPS 反代（可选）
+├── docker-compose.yml       # api + 可选 caddy
+└── README.md
+```
+
+## 本地跑起来
+
+### 1. 启动后端
+
+```bash
+cd server
+npm install
+cp .env.example .env
+# 方式 A（离线 mock，不花钱）：保持 DEEPSEEK_API_KEY 为空，或写 LLM_MODE=mock
+# 方式 B（真实模型）：编辑 .env，填入 DEEPSEEK_API_KEY=sk-xxx
+npm run dev
+```
+
+Windows PowerShell 用 `Copy-Item .env.example .env` 代替 `cp`。
+
+启动后访问 `http://localhost:8787/health`，应返回 `{"ok":true,"llm":"mock",...}` 或 `"llm":"deepseek:deepseek-chat"`。
+
+### 2. 启动客户端
+
+```bash
+cd mobile
+npm install
+cp .env.example .env      # 按需修改 EXPO_PUBLIC_API_BASE
+npx expo start
+```
+
+| 运行方式 | 操作 | 默认后端地址 |
+|---|---|---|
+| 安卓模拟器（推荐，如 MuMu） | 见下方“MuMu 运行方式” | `http://10.0.2.2:8787` |
+| Android 模拟器（AVD） | 按 `a` | `http://10.0.2.2:8787` |
+| iOS 模拟器 | 按 `i` | `http://localhost:8787` |
+| 真机（Expo Go 扫码） | 手机与电脑同一 Wi-Fi，`mobile/.env` 填 `EXPO_PUBLIC_API_BASE=http://<电脑局域网IP>:8787` | 手动配置 |
+| Web | 按 `w` | `http://localhost:8787`（Web 不支持系统日历，日程页会提示） |
+
+**MuMu 运行方式**（已在 MuMu 上验证）：
+
+```bash
+# 1) 宿主机装好 Expo Go（host.exp.exponent，SDK 58）并连接 MuMu
+adb connect 127.0.0.1:16384
+adb -s 127.0.0.1:16384 reverse tcp:8081 tcp:8081
+adb -s 127.0.0.1:16384 reverse tcp:8787 tcp:8787
+# 2) 启动 Metro（watch 模式，别用 CI=1，否则改了代码不会热更新）
+cd mobile && npx expo start --port 8081
+# 3) 在 MuMu 里用深链打开 Cat
+adb -s 127.0.0.1:16384 shell am start -a android.intent.action.VIEW -d "exp://127.0.0.1:8081" host.exp.exponent
+```
+
+首次进入会弹系统日历权限（允许 Cat 访问日历）；也可提前授权：
+`adb -s 127.0.0.1:16384 shell pm grant host.exp.exponent android.permission.READ_CALENDAR`（`WRITE_CALENDAR` 同理）。
+
+### 3. 试这几句
+
+- `今天有什么安排`
+- `明天下午三点和张总开会`
+- `提醒我今晚八点吃药`
+
+预期效果：对话页出现“工具调用 · 创建提醒/创建日程/查询日程”卡片（含执行结果），随后是模型的自然语言确认；事件被写入**系统日历**（在 MuMu 的 Fossify Calendar 或手机自带日历 App 可查看）；切到“日程”页看到的是从系统日历读出来的当天日程/提醒，并支持删除。
+
+## 接口说明
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/health` | `{ ok, llm, mock, time }` |
+| POST | `/api/chat` | body `{ sessionId?, message }`，返回 SSE 流；需要设备执行工具时会以 `tool_pending` 结束本段 |
+| POST | `/api/chat/resume` | body `{ runId, results: [{ id, ok, summary, message?, data? }] }`，回填手机端工具结果并继续同一轮 SSE |
+
+SSE 事件（`event:` 名与 data 里的 `type` 一致）：
+
+| 事件 | 数据 | 说明 |
+|---|---|---|
+| `meta` | `{ sessionId, llm }` | 本轮流开始，返回当前用的模型/provider |
+| `delta` | `{ text }` | 回答的流式增量 |
+| `tool_call` | `{ id, name, arguments }` | 模型决定调用工具（UI 先显示“执行中”） |
+| `tool_pending` | `{ runId, calls }` | 本轮挂起，等 App 在手机端执行这些工具 |
+| `tool_result` | `{ id, name, ok, summary }` | App 回传后，服务端确认并转发工具结果 |
+| `done` | `{ latencyMs, steps, usage? }` | 本轮流结束 |
+| `error` | `{ message }` | 出错 |
+
+一轮工具调用的时序：
+
+```
+App ──POST /api/chat──▶ 服务端（模型返回 tool_calls，发 tool_call + tool_pending 后结束本段）
+App 用 expo-calendar 执行工具（写系统日历 / 读系统日历）
+App ──POST /api/chat/resume──▶ 服务端（回填 tool 消息，再调模型，流式返回最终回答 + done）
+```
+
+curl 测试（mock 模式下会先返回 `tool_pending`）：
+
+```bash
+curl -N -X POST http://localhost:8787/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message":"今天有什么安排"}'
+```
+
+## 工具定义（Schema 在服务端，执行在手机端）
+
+| 工具 | 作用 | 参数 | Android/iOS 落点 |
+|---|---|---|---|
+| `create_reminder` | 创建提醒 | `title`、`remind_at`（ISO 8601，带 `+08:00`） | 系统日历里的一个 15 分钟事件 + 到点提醒（notes 带 `[Cat:提醒]` 标记） |
+| `create_calendar_event` | 创建日程 | `title`、`start_at`，可选 `end_at`（缺省 1 小时）、`location`、`note` | 系统日历事件 |
+| `list_today_schedule` | 查询某天日程/提醒 | `date?`（`YYYY-MM-DD`，缺省今天） | 读系统日历当天事件 |
+
+手机端（`mobile/src/calendar.ts`）的日历策略：
+
+- 权限：`requestCalendarPermissionsAsync`，拒绝则工具返回失败原因，由模型向用户解释
+- 选日历：优先可写、且 `isVisible`/`isSynced` 为真的日历；没有可写日历时自动创建一个本地日历 `Cat`（`isVisible: true, isSynced: true`）
+- 已知坑：`expo-calendar` 的旧版 `getEventsAsync` 只返回**可见日历**的事件（Instances `VISIBLE = 1`），所以创建/选用日历时必须保证 `isVisible`、`isSynced` 为真，否则系统日历 App 看不到、自己也可能读不到
+
+## 阿里云部署
+
+### 准备
+
+1. 阿里云**轻量应用服务器**（或 ECS），Ubuntu 24.04，2C2G 起，记下公网 IP；
+2. 防火墙/安全组放行：`22`（建议只开自己的 IP）、`8787`（IP 直连阶段）；走域名 HTTPS 时放行 `80`、`443`；
+3. 安装 Docker 与 Compose：
+
+```bash
+sudo apt update
+sudo apt install -y docker.io docker-compose-v2
+sudo usermod -aG docker $USER    # 重新登录后生效
+```
+
+若系统源没有 `docker-compose-v2`，用 Docker 官方脚本或阿里云镜像源安装 `docker-ce` + `docker-compose-plugin`。
+
+### 上传代码并配置
+
+```bash
+# 本地执行（或在服务器上 git clone）
+scp -r server deploy docker-compose.yml root@<服务器IP>:~/cat/
+ssh root@<服务器IP>
+cd ~/cat/server && cp .env.example .env && vim .env   # 填入 DEEPSEEK_API_KEY
+```
+
+### 方式一：无域名，IP + HTTP 直连（最快）
+
+```bash
+cd ~/cat
+docker compose up -d --build
+curl http://127.0.0.1:8787/health
+```
+
+阿里云防火墙放行 8787 后，手机端 `mobile/.env` 设置：
+
+```
+EXPO_PUBLIC_API_BASE=http://<服务器公网IP>:8787
+```
+
+改完重启 Expo / 重新打包。会话历史保存在服务端内存里（重启清空）；日程数据在手机本地系统日历，不经过服务器。
+
+### 方式二：有域名 + HTTPS（推荐，需要时）
+
+前提：域名 A 记录解析到服务器；**大陆节点绑定域名需完成 ICP 备案**，不想备案就把服务器买在香港/新加坡地域。
+
+```bash
+cd ~/cat
+DOMAIN=api.example.com docker compose --profile caddy up -d --build
+```
+
+Caddy 会自动申请证书并反代到 `api:8787`（`flush_interval -1` 保证 SSE 立即刷出）。手机端设置：
+
+```
+EXPO_PUBLIC_API_BASE=https://api.example.com
+```
+
+启用 Caddy 后，建议在阿里云防火墙关闭 8787 的公网访问。
+
+### 常用运维命令
+
+```bash
+docker compose ps                # 查看状态
+docker compose logs -f api       # 查看日志
+docker compose up -d --build     # 改代码后重新构建（或先 git pull）
+```
+
+### 上线前注意
+
+- `server/.env` 绝对不要提交进 git；在 DeepSeek 控制台设额度上限、阿里云费用中心设预算告警；
+- 当前是 demo 配置：无鉴权、无速率限制、CORS 全开、会话存内存——公网长期使用前需要补上；
+- 国内服务器直连 `https://api.deepseek.com` 即可，无需代理。
+
+## 本次验证记录
+
+- **server**：`npm run typecheck` 通过；mock 模式启动；`/health`、`/api/chat` 挂起 → 客户端回传 → `/api/chat/resume` 继续的完整时序验证通过
+- **mobile**：`npx tsc --noEmit` 通过
+- **MuMu 模拟器 + Expo Go + 真实 DeepSeek + 系统日历**（已实际操作验证）：
+  - 点击“明天下午三点和张总开会” → 工具卡片“已创建日程：和张总开会（12月29日 15:00–16:00）”，事件写入系统日历（CalendarProvider），模型确认；
+  - 点击“提醒我今晚八点吃药” → 工具卡片“已创建提醒：吃药（12月28日 20:00）”，写入系统日历并带提醒；
+  - “日程”页从系统日历读出当天安排（支持 `‹ ›` 前后切日期与“回到今天”，例如切到 12月29日 能看到“和张总开会 15:00–16:00”“和王总开会 15:00–18:00”）；今天没有安排时还会提示“明天有 N 项安排”的快捷入口；可删除；
+  - 点击“今天有什么安排” → 工具卡片“查询日程 · 2026-12-28 共 1 项：- [提醒] 12月28日 20:00 吃药” → 模型回答“今天只有 1 项安排：20:00 吃药…”；
+  - 系统日历权限弹窗（Expo Go → 读写日历）已授予并通过。
+- **未验证项**：① Docker 镜像构建（本机 Docker daemon 未启动，已用 `docker compose config` 校验配置语法）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）。
+
+## 已知限制（Demo 范围）
+
+- 会话历史存在服务端内存，重启即清空；依赖服务端保存的 `pendingRuns`（10 分钟过期）
+- 工具在手机端执行，因此 **Web 端无法使用日程功能**（会提示到 Android / iOS 上运行）
+- 没有工具确认门禁（写操作直接执行）、无鉴权/限流、CORS 全开
+- 提醒实现为“系统日历事件 + 到点提醒（alarm）”，依赖系统日历/时钟的通知权限
+- 第三方日历 App 是否显示 Cat 日历里的日程取决于其自身同步机制（例如 Fossify Calendar 使用自己的本地同步库，不实时读 CalendarProvider）
+- 语音输入、分享入口、小组件、长期记忆等未实现
+
+## 后续可加（按优先级）
+
+1. 写操作确认卡片 + 审计日志
+2. 工具调用 trace 持久化 + Debug 页面（token / 延迟 / 成本）
+3. 语音输入（系统 STT）与播报（系统 TTS）
+4. 主动提醒 / 每日简报（本地通知）
+5. 20–30 条评测脚本（路由、工具选择、时间解析）

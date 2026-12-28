@@ -1,0 +1,29 @@
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
+function loadDotEnv() {
+  const envPath = path.resolve(process.cwd(), '.env');
+  if (!existsSync(envPath)) return;
+  for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!m || process.env[m[1]] !== undefined) continue;
+    let v = m[2].trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+      v = v.slice(1, -1);
+    }
+    process.env[m[1]] = v;
+  }
+}
+
+loadDotEnv();
+
+export const config = {
+  port: Number(process.env.PORT ?? 8787),
+  host: process.env.HOST ?? '0.0.0.0',
+  dataDir: path.resolve(process.cwd(), process.env.DATA_DIR ?? 'data'),
+  deepseekApiKey: process.env.DEEPSEEK_API_KEY ?? '',
+  deepseekBaseUrl: (process.env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com').replace(/\/+$/, ''),
+  deepseekModel: process.env.DEEPSEEK_MODEL ?? 'deepseek-chat',
+};
+
+export const useMock = process.env.LLM_MODE === 'mock' || !config.deepseekApiKey;
