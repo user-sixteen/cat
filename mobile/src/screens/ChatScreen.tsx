@@ -386,21 +386,22 @@ function ToolGroup({ tools }: { tools: ToolStep[] }) {
         disabled={running}
       >
         <View style={styles.toolGroupHeaderLeft}>
-          <Text style={styles.toolGroupTitle}>
-            工具调用 · {tools.length} 个 {running ? '' : expanded ? '▴' : '▾'}
-          </Text>
+          <Text style={styles.toolGroupTitle}>工具调用 · {tools.length} 个</Text>
           <Text style={styles.toolGroupSub} numberOfLines={1}>
             {summarizeToolNames(tools)}
           </Text>
         </View>
-        <Text
-          style={[
-            styles.toolState,
-            running ? styles.toolPending : failed > 0 ? styles.toolFail : styles.toolOk,
-          ]}
-        >
-          {stateText}
-        </Text>
+        <View style={styles.toolGroupRight}>
+          <Text
+            style={[
+              styles.toolState,
+              running ? styles.toolPending : failed > 0 ? styles.toolFail : styles.toolOk,
+            ]}
+          >
+            {stateText}
+          </Text>
+          {!running && <Text style={styles.toolToggle}>{expanded ? '收起 ▲' : '展开 ▼'}</Text>}
+        </View>
       </Pressable>
       {showDetail && (
         <View style={styles.toolGroupBody}>
@@ -507,6 +508,8 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   toolGroupHeaderLeft: { flex: 1, gap: 2 },
+  toolGroupRight: { alignItems: 'flex-end', gap: 3 },
+  toolToggle: { fontSize: 11, fontWeight: '700', color: colors.primary },
   toolGroupTitle: { fontSize: 12, fontWeight: '600', color: colors.text },
   toolGroupSub: { fontSize: 11, color: colors.subtext },
   toolGroupBody: {
