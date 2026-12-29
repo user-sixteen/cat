@@ -456,7 +456,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
                   {selectedIds.size === conversations.length ? '取消全选' : '全选'}
                 </Text>
               </Pressable>
-              <Text style={styles.modalHint}>点左侧方框勾选，点标题切换</Text>
+              <Text style={styles.modalHint}>点左侧方框勾选，点右侧「切换」换对话</Text>
             </View>
             <FlatList
               data={conversations}
@@ -473,15 +473,27 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
                         {checked && <Text style={styles.checkboxTick}>✓</Text>}
                       </View>
                     </Pressable>
-                    <Pressable style={styles.convBody} onPress={() => openConversation(item.id)}>
+                    <View style={styles.convBody}>
                       <Text style={styles.convTitle} numberOfLines={1}>
                         {item.title || '新对话'}
-                        {isActive ? '（当前）' : ''}
                       </Text>
                       <Text style={styles.convSub}>
                         {formatConvTime(item.updatedAt)} · {item.items.length} 条消息
                       </Text>
-                    </Pressable>
+                    </View>
+                    {isActive ? (
+                      <View style={styles.convCurrent}>
+                        <Text style={styles.convCurrentText}>当前</Text>
+                      </View>
+                    ) : (
+                      <Pressable
+                        style={({ pressed }) => [styles.convSwitchBtn, pressed && styles.pressed]}
+                        onPress={() => openConversation(item.id)}
+                        hitSlop={6}
+                      >
+                        <Text style={styles.convSwitchText}>切换</Text>
+                      </Pressable>
+                    )}
                   </View>
                 );
               }}
@@ -892,6 +904,22 @@ const styles = StyleSheet.create({
   convBody: { flex: 1, gap: 2 },
   convTitle: { fontSize: 14, fontWeight: '600', color: colors.text },
   convSub: { fontSize: 11, color: colors.subtext },
+  convCurrent: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: colors.primarySoft,
+  },
+  convCurrentText: { fontSize: 12, fontWeight: '700', color: colors.primary },
+  convSwitchBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    backgroundColor: '#FFFFFF',
+  },
+  convSwitchText: { fontSize: 12, fontWeight: '700', color: colors.primary },
   modalFooter: { paddingHorizontal: 18, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border },
   deleteSelectedBtn: {
     height: 44,
