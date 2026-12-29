@@ -531,9 +531,6 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
   return (
     <View style={styles.empty}>
       <Text style={styles.emptyTitle}>你好，我是 Cat</Text>
-      <Text style={styles.emptyDesc}>
-        我可以帮你管理日程与提醒：说一句话，我会调用工具把事情落到日程里。
-      </Text>
       <View style={styles.dailyQuote}>
         <Text style={styles.dailyQuoteText}>{formatDailyLine()}</Text>
       </View>
@@ -727,8 +724,7 @@ const styles = StyleSheet.create({
   listContentEmpty: { flexGrow: 1, justifyContent: 'center' },
 
   empty: { paddingHorizontal: 16, paddingBottom: 24 },
-  emptyTitle: { fontSize: 22, fontWeight: '700', color: colors.text, marginBottom: 8 },
-  emptyDesc: { fontSize: 14, lineHeight: 21, color: colors.subtext, marginBottom: 10 },
+  emptyTitle: { fontSize: 22, fontWeight: '700', color: colors.text, marginBottom: 12 },
   dailyQuote: {
     backgroundColor: colors.primarySoft,
     borderRadius: 12,
