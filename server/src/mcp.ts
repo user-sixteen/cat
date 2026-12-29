@@ -11,8 +11,9 @@ const EXPOSED_MAP_TOOLS = new Set([
   'maps_direction_transit_integrated',
   'maps_direction_walking',
   'maps_weather',
-  'maps_schema_navi',
 ]);
+// 说明：不暴露 maps_schema_navi（它只生成默认驾车的 amapuri://navi 链接）；
+// 路线规划链接改由服务端根据方向工具的结果生成 amapuri://route/plan/?...&t=0/1/2/3（0 驾车 1 公交 2 步行 3 骑行）。
 
 export const mapEnabled = Boolean(config.mapMcpUrl);
 

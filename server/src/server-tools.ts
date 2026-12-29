@@ -33,9 +33,56 @@ const MAP_TOOL_LABELS: Record<string, string> = {
   maps_direction_driving: '驾车路线',
   maps_direction_transit_integrated: '公交路线',
   maps_direction_walking: '步行路线',
+  maps_direction_bicycling: '骑行路线',
   maps_weather: '天气查询',
-  maps_schema_navi: '导航链接',
 };
+
+/** maps_geo 解析出的坐标 → 地名，供路线规划链接带上 sname/dname */
+const geoNameByCoord = new Map<string, string>();
+
+function coordKey(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const [lon, lat] = raw.split(',').map((s) => Number(s.trim()));
+  if (!Number.isFinite(lon) || !Number.isFinite(lat)) return '';
+  return `${lon.toFixed(6)},${lat.toFixed(6)}`;
+}
+
+const ROUTE_MODE: Record<string, number> = {
+  maps_direction_driving: 0,
+  maps_direction_transit_integrated: 1,
+  maps_direction_walking: 2,
+  maps_direction_bicycling: 3,
+};
+
+/** 生成高铁路线规划链接：amapuri://route/plan/?...&t=0/1/2/3（0 驾车 1 公交 2 步行 3 骑行） */
+function buildAmapRouteUri(name: string, args: Record<string, unknown>): string | null {
+  const mode = ROUTE_MODE[name];
+  if (mode === undefined) return null;
+  const originKey = coordKey(args.origin);
+  const destKey = coordKey(args.destination);
+  if (!originKey || !destKey) return null;
+  const [slon, slat] = originKey.split(',');
+  const [dlon, dlat] = destKey.split(',');
+  const params = new URLSearchParams();
+  params.set('sourceApplication', 'cat');
+  params.set('slat', slat);
+  params.set('slon', slon);
+  params.set('dlat', dlat);
+  params.set('dlon', dlon);
+  const sname = geoNameByCoord.get(originKey);
+  const dname = geoNameByCoord.get(destKey);
+  if (sname) params.set('sname', sname);
+  if (dname) params.set('dname', dname);
+  const city = typeof args.city === 'string' ? args.city.trim() : '';
+  const cityd = typeof args.cityd === 'string' && args.cityd.trim() ? args.cityd.trim() : city;
+  if (mode === 1) {
+    if (city) params.set('scity', city);
+    if (cityd) params.set('dcity', cityd);
+  }
+  params.set('dev', '0');
+  params.set('t', String(mode));
+  return `amapuri://route/plan/?${params.toString()}`;
+}
 
 function compact(s: string, n: number): string {
   return s.replace(/\s+/g, ' ').trim().slice(0, n);
@@ -96,14 +143,39 @@ async function executeMapTool(name: string, args: Record<string, unknown>): Prom
   const label = MAP_TOOL_LABELS[name] ?? name;
   try {
     const text = await callMapTool(name, args);
+
+    // maps_geo 成功后记住“坐标 → 地名”，路线规划链接里用得上
+    if (name === 'maps_geo' && typeof args.address === 'string') {
+      try {
+        const j = JSON.parse(text) as { results?: Array<{ location?: string }> };
+        const key = coordKey(j.results?.[0]?.location);
+        if (key) geoNameByCoord.set(key, args.address.trim());
+      } catch {
+        // 忽略：只是用于链接上的地名展示
+      }
+    }
+
+    const navLink = buildAmapRouteUri(name, args);
     const clipped = text.length > 3000 ? `${text.slice(0, 3000)}…（结果已截断）` : text;
-    const message = [
+    const lines = [
       `地图工具「${label}」(${name}) 返回：`,
       clipped,
       '',
-      '（请基于以上地图结果用中文回答；涉及地点/路线时给出清晰的要点，并保留结果里的链接或高德导航 URI 方便用户点击。）',
-    ].join('\n');
-    return { ok: true, summary: summarizeMapResult(name, args, text), message, data: { tool: name, args } };
+      '（请基于以上地图结果用中文回答；涉及地点/路线时给出清晰的要点。）',
+    ];
+    if (navLink) {
+      lines.push(
+        '',
+        '高德路线规划链接（交通方式已匹配本次工具，请原样输出给用户，不要修改参数）：',
+        navLink,
+      );
+    }
+    return {
+      ok: true,
+      summary: summarizeMapResult(name, args, text),
+      message: lines.join('\n'),
+      data: { tool: name, args, navLink: navLink ?? undefined },
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : '地图工具调用失败';
     return {
