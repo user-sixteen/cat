@@ -66,7 +66,7 @@ const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
 /** 欢迎页「每日一句」：日期由本地时间生成，寄语先用固定文案 */
 function formatDailyLine(d: Date = new Date()): string {
-  return `今天是${d.getMonth() + 1}月${d.getDate()}日，星期${WEEKDAYS[d.getDay()]}，愿我们有美好的一天：心里有光，眼里有景，忙有所值，闲有所趣，所求皆如愿，所行皆坦途。`;
+  return `今天是${d.getMonth() + 1}月${d.getDate()}日，星期${WEEKDAYS[d.getDay()]}，新的一天，愿你心里有光，眼里有景，忙有所值，闲有所趣，所求皆如愿，所行皆坦途。`;
 }
 
 /**
