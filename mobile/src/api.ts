@@ -89,6 +89,8 @@ async function readSSE(res: Response, onEvent: (event: ServerEvent) => void): Pr
 export async function streamChat(opts: {
   sessionId: string;
   message: string;
+  /** 当前设备标识：服务端长期记忆按它隔离用户 */
+  deviceId?: string;
   /** 是否启用联网搜索（默认 true，对应输入框下方的「联网搜索」按钮） */
   webSearch?: boolean;
   signal?: AbortSignal;
@@ -97,7 +99,12 @@ export async function streamChat(opts: {
   const res = await httpFetch(`${API_BASE}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({ sessionId: opts.sessionId, message: opts.message, webSearch: opts.webSearch }),
+    body: JSON.stringify({
+      sessionId: opts.sessionId,
+      message: opts.message,
+      webSearch: opts.webSearch,
+      deviceId: opts.deviceId,
+    }),
     signal: opts.signal,
   });
   if (!res.ok) {
@@ -135,4 +142,37 @@ export async function deleteServerSessions(ids: string[]): Promise<void> {
     body: JSON.stringify({ ids }),
   });
   if (!res.ok) throw new Error(`delete sessions ${res.status}`);
+}
+
+export interface MemoryItem {
+  id: string;
+  kind: string;
+  content: string;
+  importance: number;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt?: string | null;
+}
+
+export interface MemoryListResult {
+  enabled: boolean;
+  ready: boolean;
+  memories: MemoryItem[];
+}
+
+/** 读取当前设备的长期记忆（管理/查看用） */
+export async function fetchMemories(deviceId: string): Promise<MemoryListResult> {
+  const res = await httpFetch(`${API_BASE}/api/memory?userId=${encodeURIComponent(deviceId)}`);
+  if (!res.ok) throw new Error(`memory ${res.status}`);
+  return (await res.json()) as MemoryListResult;
+}
+
+/** 删除长期记忆：传 ids 删指定条目，不传清空该设备全部记忆 */
+export async function deleteMemories(deviceId: string, ids?: string[]): Promise<void> {
+  const res = await httpFetch(`${API_BASE}/api/memory/delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(ids && ids.length > 0 ? { userId: deviceId, ids } : { userId: deviceId }),
+  });
+  if (!res.ok) throw new Error(`delete memories ${res.status}`);
 }

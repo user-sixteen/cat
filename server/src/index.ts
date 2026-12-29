@@ -4,14 +4,22 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { resumeRun, startRun } from './agent.js';
-import { config } from './config.js';
+import { config, memoryEnabled } from './config.js';
+import { warmupEmbedding } from './embeddings.js';
 import { provider } from './llm/index.js';
 import { mapEnabled } from './mcp.js';
+import { deleteMemories, initMemoryStore, listMemories, memoryStoreStatus } from './memory-store.js';
 import { searchProviderName } from './search.js';
 import { deleteSessions, listSessionMetas } from './session-store.js';
 import type { AgentEvent, ClientToolResult } from './types.js';
 
 const app = new Hono();
+
+const USER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+function normalizeUserId(raw: unknown): string {
+  return typeof raw === 'string' && USER_ID_RE.test(raw) ? raw : 'default';
+}
 
 app.use(
   '*',
@@ -28,7 +36,13 @@ app.get('/', (c) =>
     llm: provider.name,
     search: searchProviderName,
     map: mapEnabled ? 'amap-mcp' : 'off',
-    endpoints: ['GET /health', 'POST /api/chat', 'POST /api/chat/resume'],
+    endpoints: [
+      'GET /health',
+      'POST /api/chat',
+      'POST /api/chat/resume',
+      'GET /api/memory?userId=',
+      'POST /api/memory/delete',
+    ],
   }),
 );
 
@@ -39,6 +53,7 @@ app.get('/health', (c) =>
     mock: provider.name === 'mock',
     search: searchProviderName,
     map: mapEnabled ? 'amap-mcp' : 'off',
+    memory: memoryEnabled && memoryStoreStatus().ready ? `pgvector+${config.embeddingModel}` : 'off',
     time: new Date().toISOString(),
   }),
 );
@@ -77,7 +92,7 @@ app.post('/api/chat', async (c) => {
   } catch {
     return c.json({ error: '请求体需为 JSON' }, 400);
   }
-  const input = (body ?? {}) as { message?: unknown; sessionId?: unknown; webSearch?: unknown };
+  const input = (body ?? {}) as { message?: unknown; sessionId?: unknown; webSearch?: unknown; deviceId?: unknown };
   const message = typeof input.message === 'string' ? input.message.trim() : '';
   if (!message) return c.json({ error: 'message 不能为空' }, 400);
   const sessionId = typeof input.sessionId === 'string' && input.sessionId ? input.sessionId : randomUUID();
@@ -85,8 +100,10 @@ app.post('/api/chat', async (c) => {
     return c.json({ error: 'webSearch 需为 boolean' }, 400);
   }
   const webSearch = input.webSearch !== false;
+  // 长期记忆按设备（deviceId）隔离；未传时落到 default
+  const userId = normalizeUserId(input.deviceId);
 
-  return sse(c, (emit, signal) => startRun({ sessionId, message, webSearch, emit, signal }));
+  return sse(c, (emit, signal) => startRun({ sessionId, message, userId, webSearch, emit, signal }));
 });
 
 app.post('/api/chat/resume', async (c) => {
@@ -136,10 +153,41 @@ app.post('/api/sessions/delete', async (c) => {
   return c.json({ ok: true, deleted });
 });
 
+// 长期记忆管理：列出 / 删除（传 ids 删单条，不传清空该用户全部）
+app.get('/api/memory', async (c) => {
+  const userId = normalizeUserId(c.req.query('userId') ?? c.req.query('deviceId'));
+  const status = memoryStoreStatus();
+  const memories = status.ready ? await listMemories(userId, 200) : [];
+  console.log(`[memory] list user=${userId} ready=${status.ready} count=${memories.length}`);
+  return c.json({ enabled: memoryEnabled, ready: status.ready, userId, memories });
+});
+
+app.post('/api/memory/delete', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: '请求体需为 JSON' }, 400);
+  }
+  const input = (body ?? {}) as { userId?: unknown; deviceId?: unknown; ids?: unknown };
+  const userId = normalizeUserId(input.userId ?? input.deviceId);
+  let ids: string[] | undefined;
+  if (input.ids !== undefined) {
+    if (!Array.isArray(input.ids)) return c.json({ error: 'ids 需为数组' }, 400);
+    ids = input.ids.filter((x): x is string => typeof x === 'string' && x.length > 0);
+  }
+  const deleted = await deleteMemories(userId, ids);
+  return c.json({ ok: true, deleted: deleted.length, ids: deleted });
+});
+
 app.notFound((c) => c.json({ error: 'not found' }, 404));
 
 serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(
     `Cat server listening on http://${config.host}:${info.port} (llm=${provider.name}, search=${searchProviderName}, map=${mapEnabled ? 'amap-mcp' : 'off'})`,
   );
+  // 长期记忆：连接 PostgreSQL+pgvector 并预热 embedding 模型（失败自动降级，不影响聊天）
+  void initMemoryStore().then((ok) => {
+    if (ok) warmupEmbedding();
+  });
 });

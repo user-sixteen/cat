@@ -13,8 +13,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { deleteServerSessions, resumeChat, streamChat, type ClientToolResult, type ServerEvent, type ToolCallInfo } from '../api';
+import { deleteMemories, deleteServerSessions, fetchMemories, resumeChat, streamChat, type ClientToolResult, type MemoryItem, type ServerEvent, type ToolCallInfo } from '../api';
 import { executeDeviceTool } from '../calendar';
+import { getDeviceId } from '../device';
 import {
   loadConversations,
   makeConversation,
@@ -44,6 +45,13 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 const SUGGESTIONS = ['今天有什么安排', '明天下午三点和张总开会', '今天深圳天气怎么样', '去宝安机场怎么走'];
+
+const MEMORY_KIND_LABELS: Record<string, string> = {
+  fact: '事实',
+  preference: '偏好',
+  event: '事件',
+  task: '待办',
+};
 
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}_${Date.now()}_${seq++}`;
@@ -131,7 +139,14 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const [hydrated, setHydrated] = useState(false);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [memoryVisible, setMemoryVisible] = useState(false);
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [memoryLoading, setMemoryLoading] = useState(false);
+  const [memoryError, setMemoryError] = useState('');
+  const [memoryEnabled, setMemoryEnabled] = useState(true);
+  const [memoryReady, setMemoryReady] = useState(true);
   const activeIdRef = useRef('');
+  const deviceIdRef = useRef('');
   const listRef = useRef<FlatList<ChatItem>>(null);
   /** 用户当前是否在列表底部附近：只有接近底部时才自动滚到底，避免阅读/展开工具卡片时被拽走 */
   const nearBottomRef = useRef(true);
@@ -150,6 +165,14 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
       setActiveId(loaded.activeId);
       setHydrated(true);
     })();
+    // 设备标识：长期记忆按设备隔离
+    void getDeviceId()
+      .then((id) => {
+        deviceIdRef.current = id;
+      })
+      .catch(() => {
+        // 读取失败时发送前会再试一次
+      });
     return () => {
       cancelled = true;
     };
@@ -244,12 +267,84 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
     ]);
   }, [selectedIds, conversations]);
 
+  const loadMemories = useCallback(async () => {
+    setMemoryLoading(true);
+    setMemoryError('');
+    try {
+      const deviceId = deviceIdRef.current || (await getDeviceId());
+      deviceIdRef.current = deviceId;
+      const res = await fetchMemories(deviceId);
+      setMemories(res.memories);
+      setMemoryEnabled(res.enabled);
+      setMemoryReady(res.ready);
+    } catch (err) {
+      setMemoryError(err instanceof Error ? err.message : '读取记忆失败');
+    } finally {
+      setMemoryLoading(false);
+    }
+  }, []);
+
+  const openMemory = useCallback(() => {
+    setMemoryVisible(true);
+    void loadMemories();
+  }, [loadMemories]);
+
+  const removeMemory = useCallback((id: string) => {
+    Alert.alert('删除记忆', '确定删除这条长期记忆吗？删除后模型不会再记得它。', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '删除',
+        style: 'destructive',
+        onPress: () => {
+          void (async () => {
+            try {
+              const deviceId = deviceIdRef.current || (await getDeviceId());
+              deviceIdRef.current = deviceId;
+              await deleteMemories(deviceId, [id]);
+              setMemories((prev) => prev.filter((m) => m.id !== id));
+            } catch (err) {
+              Alert.alert('删除失败', err instanceof Error ? err.message : '请检查网络或后端');
+            }
+          })();
+        },
+      },
+    ]);
+  }, []);
+
+  const clearAllMemories = useCallback(() => {
+    if (memories.length === 0) return;
+    Alert.alert('清空长期记忆', `确定清空全部 ${memories.length} 条长期记忆吗？清空后不可恢复。`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '清空',
+        style: 'destructive',
+        onPress: () => {
+          void (async () => {
+            try {
+              const deviceId = deviceIdRef.current || (await getDeviceId());
+              deviceIdRef.current = deviceId;
+              await deleteMemories(deviceId);
+              setMemories([]);
+            } catch (err) {
+              Alert.alert('清空失败', err instanceof Error ? err.message : '请检查网络或后端');
+            }
+          })();
+        },
+      },
+    ]);
+  }, [memories.length]);
+
   const send = useCallback(
     async (raw?: string) => {
       const message = (raw ?? input).trim();
       if (!message || sending) return;
       const convId = activeIdRef.current;
       if (!convId) return;
+      let deviceId = deviceIdRef.current;
+      if (!deviceId) {
+        deviceId = await getDeviceId();
+        deviceIdRef.current = deviceId;
+      }
       setInput('');
       setSending(true);
 
@@ -311,7 +406,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
       };
 
       try {
-        await streamChat({ sessionId: convId, message, webSearch: webSearchOn, onEvent });
+        await streamChat({ sessionId: convId, message, deviceId, webSearch: webSearchOn, onEvent });
 
         // 工具在手机端执行（读写系统日历）；执行完把结果回传，让服务端继续本轮 Agent 循环
         let guard = 0;
@@ -440,6 +535,14 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
               🌐 联网搜索{webSearchOn ? '（开启）' : '（关闭）'}
             </Text>
           </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.searchToggle, pressed && styles.pressed]}
+            onPress={openMemory}
+            accessibilityRole="button"
+            accessibilityLabel="长期记忆"
+          >
+            <Text style={styles.searchToggleText}>🧠 长期记忆</Text>
+          </Pressable>
         </View>
       </View>
 
@@ -520,6 +623,72 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
                 </Text>
               </Pressable>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={memoryVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setMemoryVisible(false)}
+      >
+        <View style={styles.modalMask}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>长期记忆{memories.length > 0 ? `（${memories.length}）` : ''}</Text>
+              <Pressable onPress={() => setMemoryVisible(false)} hitSlop={8}>
+                <Text style={styles.modalClose}>关闭</Text>
+              </Pressable>
+            </View>
+            <View style={styles.modalToolbar}>
+              <Text style={styles.modalHint}>从对话中自动记住的长期信息，按设备隔离；点右侧「删除」可让模型忘掉</Text>
+            </View>
+            {memoryLoading ? (
+              <ActivityIndicator style={styles.memoryLoading} color={colors.primary} />
+            ) : memoryError ? (
+              <View style={styles.memoryErrorBox}>
+                <Text style={styles.memoryErrorText}>读取失败：{memoryError}</Text>
+                <Pressable onPress={() => void loadMemories()} hitSlop={8}>
+                  <Text style={styles.modalAction}>重试</Text>
+                </Pressable>
+              </View>
+            ) : !memoryEnabled || !memoryReady ? (
+              <Text style={styles.modalEmpty}>后端未启用长期记忆（未连接 PostgreSQL + pgvector）</Text>
+            ) : (
+              <FlatList
+                data={memories}
+                keyExtractor={(m) => m.id}
+                style={styles.modalList}
+                ListEmptyComponent={
+                  <Text style={styles.modalEmpty}>还没有长期记忆。聊聊“我叫…”“我不吃辣”“我住在…”试试。</Text>
+                }
+                renderItem={({ item }) => (
+                  <View style={styles.memoryRow}>
+                    <View style={styles.memoryMain}>
+                      <Text style={styles.memoryContent}>{item.content}</Text>
+                      <Text style={styles.memorySub}>
+                        {MEMORY_KIND_LABELS[item.kind] ?? item.kind} · {formatConvTime(Date.parse(item.updatedAt) || Date.now())}
+                      </Text>
+                    </View>
+                    <Pressable
+                      style={({ pressed }) => [styles.memoryDeleteHit, pressed && styles.pressed]}
+                      onPress={() => removeMemory(item.id)}
+                      hitSlop={8}
+                    >
+                      <Text style={styles.memoryDeleteText}>删除</Text>
+                    </Pressable>
+                  </View>
+                )}
+              />
+            )}
+            {memories.length > 0 && (
+              <View style={styles.modalFooter}>
+                <Pressable style={({ pressed }) => [styles.deleteSelectedBtn, pressed && styles.pressed]} onPress={clearAllMemories}>
+                  <Text style={styles.deleteSelectedText}>清空全部（{memories.length}）</Text>
+                </Pressable>
+              </View>
+            )}
           </View>
         </View>
       </Modal>
@@ -850,7 +1019,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
   },
   inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
-  toggleRow: { flexDirection: 'row', alignItems: 'center' },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 
   chatToolbar: {
     flexDirection: 'row',
@@ -901,6 +1070,23 @@ const styles = StyleSheet.create({
   modalHint: { fontSize: 11, color: colors.faint },
   modalList: { paddingHorizontal: 8 },
   modalEmpty: { textAlign: 'center', color: colors.subtext, paddingVertical: 28 },
+  memoryLoading: { paddingVertical: 28 },
+  memoryErrorBox: { paddingHorizontal: 18, paddingVertical: 20, gap: 8 },
+  memoryErrorText: { fontSize: 13, lineHeight: 19, color: colors.danger },
+  memoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  memoryMain: { flex: 1, gap: 3 },
+  memoryContent: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: colors.text },
+  memorySub: { fontSize: 11, color: colors.subtext },
+  memoryDeleteHit: { paddingHorizontal: 8, paddingVertical: 4 },
+  memoryDeleteText: { fontSize: 12, fontWeight: '700', color: colors.danger },
   convRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 8, gap: 10 },
   convCheckHit: { padding: 4 },
   checkbox: {

@@ -7,6 +7,7 @@
 - **每日一句**：空会话欢迎页（“你好，我是 Cat”）标题下方显示一张每日一句卡片，日期和星期由手机本地时间生成（如「今天是12月29日，星期二，愿我们有美好的一天：心里有光，眼里有景，忙有所值，闲有所趣，所求皆如愿，所行皆坦途。」），寄语先用固定文案，后续可替换为服务端 AI 生成（不带长期记忆）
 - **参考来源折叠块**：回答末尾的“参考来源 / 参考资料 / 资料来源 / 信息来源”段落会自动抽出来渲染成默认收起的折叠块（标题「参考来源 · N 条」+ 右侧「展开 ▼」），点一下展开来源列表（可点链接）并变为「收起 ▲」，再点收回；旧对话记录里的来源段也会自动折叠
 - **联网搜索开关**：输入框下方有「🌐 联网搜索（开启）/（关闭）」胶囊按钮（默认开启、蓝色高亮；点击关闭后变灰显示“🌐 联网搜索（关闭）”，再点恢复“🌐 联网搜索（开启）”）。**开启时本轮强制搜索**（不分场景）：提示词要求“无论问什么都先调用 web_search 至少一次”，同时服务端在第一步用 `tool_choice: {"type":"function","function":{"name":"web_search"}}` 强制模型先调 `web_search`（若上游不支持对象形式的 tool_choice 会自动退回 `auto` 重试一次），之后恢复正常循环。关闭时本轮 `/api/chat` 带 `webSearch: false`，服务端不下发 `web_search` 工具、提示词注明“联网搜索已关闭”，模型会如实告知并提示用户打开按钮
+- **长期记忆（PostgreSQL + pgvector + 本地 Qwen3-Embedding）**：每轮回答结束后异步让 DeepSeek 抽取用户稳定信息（事实/偏好/事件/待办）写入 pgvector（`halfvec(2560)` + HNSW）；下一轮把 importance≥4 的结构化 profile 常驻注入 system prompt，其余用本地 Ollama **qwen3-embedding:4b** 按用户问题语义召回（余弦相似度 ≥0.5，top 5）按需注入；用户更新（搬家/改偏好）由模型标记 `replaces` 覆盖旧记忆；按客户端 `deviceId` 隔离，输入框下方「🧠 长期记忆」可查看/删除/清空；未配置 `DATABASE_URL` 或数据库/embedding 不可用时自动降级（不影响聊天）
 - **高德地图 MCP**：在 `server/.env` 填 `AMAP_MCP_KEY`（高德开放平台「Web服务」类型 Key）后，服务端用官方 MCP SDK 连接 `https://mcp.amap.com/mcp`，把地址解析、地点/周边搜索、驾车/公交/步行路线、天气、导航链接 8 个工具暴露给模型；问路时模型会自己先 `maps_geo` 转坐标再 `maps_direction_*` 规划路线
 - Agent 循环是“可挂起”的两段式：服务端发现手机端工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 把结果回传，服务端继续流式回答；服务端工具（`web_search`）在循环里当场执行并把结果回填给模型
 - 没配 `DEEPSEEK_API_KEY` 时自动进入**离线 mock 模式**，不花钱也能把整条链路跑通
@@ -21,21 +22,25 @@
 │   ├── app.json             # 含 expo-calendar 插件与 iOS 日历权限文案
 │   ├── .env.example
 │   └── src/
-│       ├── api.ts           # fetch + SSE 解析 + /api/chat、/api/chat/resume、/api/sessions
+│       ├── api.ts           # fetch + SSE 解析 + /api/chat、/api/chat/resume、/api/sessions、/api/memory
 │       ├── chat-store.ts    # 本地多会话存储（AsyncStorage：conversations + activeId，旧单会话数据自动迁移）
+│       ├── device.ts        # 设备标识 deviceId（AsyncStorage），长期记忆按它隔离用户
 │       ├── calendar.ts      # expo-calendar 读写系统日历 + 手机端工具执行器
 │       ├── config.ts        # API_BASE（EXPO_PUBLIC_API_BASE）
 │       ├── theme.ts
 │       └── screens/
-│           ├── ChatScreen.tsx      # 流式对话、工具卡片、参考来源折叠块、每日一句、对话记录管理（勾选删除/切换/新对话）
+│           ├── ChatScreen.tsx      # 流式对话、工具卡片、参考来源折叠块、每日一句、长期记忆面板、对话记录管理（勾选删除/切换/新对话）
 │           └── ScheduleScreen.tsx  # 系统日历的今日日程/提醒，可删除
 ├── server/                  # Hono + Node + TypeScript
 │   ├── src/
-│   │   ├── index.ts         # 路由：/health /api/chat /api/chat/resume
-│   │   ├── agent.ts         # 可挂起的 Agent 循环（startRun / resumeRun，≤5 步）
+│   │   ├── index.ts         # 路由：/health /api/chat /api/chat/resume /api/memory /api/memory/delete
+│   │   ├── agent.ts         # 可挂起的 Agent 循环（startRun / resumeRun），注入长期记忆、结束后异步抽取
 │   │   ├── tools.ts         # 4 个工具的 Schema + 手机端工具名单
 │   │   ├── server-tools.ts  # 服务端执行的工具（web_search + 高德地图 MCP 工具适配）
-│   │   ├── session-store.ts # 会话历史落盘：data/sessions/<sessionId>.json（带时间戳，预留 summary/memories 给长期记忆）
+│   │   ├── session-store.ts # 会话历史落盘：data/sessions/<sessionId>.json（带时间戳，预留 summary 给会话滚动摘要）
+│   │   ├── memory.ts        # 长期记忆：异步抽取 / 冲突覆盖（replaces）/ 注入构造（profile + 语义召回）
+│   │   ├── memory-store.ts  # PostgreSQL + pgvector：memories 表（halfvec(2560) + HNSW）增删查、去重合并
+│   │   ├── embeddings.ts    # 本地 Ollama qwen3-embedding:4b（查询侧 Instruct 前缀、文档侧无指令、超时降级）
 │   │   ├── mcp.ts           # 高德地图 MCP 客户端（@modelcontextprotocol/sdk）
 │   │   ├── search.ts        # 搜索提供方：deepseek（官方 Search API，默认）/ tavily / bocha / serper
 │   │   ├── time.ts          # 北京时间处理
@@ -47,7 +52,7 @@
 │   ├── .dockerignore
 │   └── .env.example
 ├── deploy/Caddyfile         # HTTPS 反代（可选）
-├── docker-compose.yml       # api + 可选 caddy
+├── docker-compose.yml       # api + pgvector + ollama + 可选 caddy
 └── README.md
 ```
 
@@ -113,11 +118,13 @@ adb -s 127.0.0.1:16384 shell am start -a android.intent.action.VIEW -d "exp://12
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/health` | `{ ok, llm, mock, time }` |
-| POST | `/api/chat` | body `{ sessionId?, message, webSearch? }`（`webSearch` 默认 `true`，`false` 时本轮不提供 `web_search` 工具），返回 SSE 流；需要设备执行工具时会以 `tool_pending` 结束本段 |
+| GET | `/health` | `{ ok, llm, mock, search, map, memory, time }`；`memory` 为 `pgvector+<embedding模型>` 或 `off` |
+| POST | `/api/chat` | body `{ sessionId?, message, webSearch?, deviceId? }`（`webSearch` 默认 `true`，`false` 时本轮不提供 `web_search` 工具；`deviceId` 用于长期记忆按设备隔离），返回 SSE 流；需要设备执行工具时会以 `tool_pending` 结束本段 |
 | POST | `/api/chat/resume` | body `{ runId, results: [{ id, ok, summary, message?, data? }] }`，回填手机端工具结果并继续同一轮 SSE |
 | GET | `/api/sessions` | 列出服务端落盘的会话摘要（sessionId、标题、消息数、更新时间） |
 | POST | `/api/sessions/delete` | body `{ ids: string[] }`，批量删除服务端落盘的会话文件 |
+| GET | `/api/memory?userId=<deviceId>` | 列出该设备的长期记忆：`{ enabled, ready, userId, memories: [{ id, kind, content, importance, createdAt, updatedAt, expiresAt }] }` |
+| POST | `/api/memory/delete` | body `{ userId, ids? }`：传 `ids` 删指定记忆，不传清空该设备全部记忆（硬删除） |
 
 SSE 事件（`event:` 名与 data 里的 `type` 一致）：
 
@@ -190,6 +197,27 @@ AMAP_MCP_KEY=                 # 高德开放平台「Web服务」类型的 Key�
 - 结果截断到 3000 字回填给模型；工具卡片摘要会解析 JSON 生成可读文案（如“地图·地址解析：深圳北站 → 114.02…（龙华区）”“地图·公交路线：4 个方案，全程约 25 公里”）
 - 路线规划由模型自动多步完成：先用 `maps_geo` 把地名转成“经度,纬度”，再调 `maps_direction_*`（Agent 循环单轮步数上限已调到 8 步）
 
+长期记忆的配置（`server/.env`，不配 `DATABASE_URL` 则关闭长期记忆）：
+
+```
+DATABASE_URL=postgres://cat:cat_local_dev@127.0.0.1:5432/cat  # 留空则关闭长期记忆
+EMBEDDING_BASE_URL=http://127.0.0.1:11434                     # 本地 Ollama
+EMBEDDING_MODEL=qwen3-embedding:4b
+EMBEDDING_DIM=2560
+MEMORY_MIN_SIMILARITY=0.5                                     # 语义召回最低余弦相似度
+# MEMORY_TOP_K=5
+# MEMORY_PROFILE_LIMIT=20
+```
+
+- 本地起库：`docker run -d --name cat-pgvector --restart unless-stopped -e POSTGRES_USER=cat -e POSTGRES_PASSWORD=cat_local_dev -e POSTGRES_DB=cat -p 127.0.0.1:5432:5432 -v cat_pgdata:/var/lib/postgresql/data pgvector/pgvector:pg17`；服务启动时自动 `CREATE EXTENSION vector` 并建表 `memories`（`embedding halfvec(2560)` + HNSW `halfvec_cosine_ops` 索引，另建 `(user_id, active)` 索引）
+- 为什么用 `halfvec(2560)`：`qwen3-embedding:4b` 输出 2560 维，而 pgvector 的 HNSW 对 `vector` 类型最多 2000 维（实测报错 `vector column cannot have more than 2000 dimensions for hnsw index`）；`halfvec` 支持到 4000 维且省一半空间；也可把向量 MRL 截断到 1024/2000 维后用 `vector(n)`
+- 本地 embedding：Ollama 拉模型 `ollama pull qwen3-embedding:4b`（2.5GB，Q4_K_M），请求带 `keep_alive: 30m` 并预热常驻；查询侧加 `Instruct: …
+Query: …` 前缀，文档侧不加；写入入库前归一化
+- 写入（每轮 `done` 之后异步、按用户串行，不阻塞回复）：DeepSeek 从本轮“用户 + 助手”对话抽取 `{ kind, content, importance, ttlDays?, replaces? }`（最多 5 条），不记一次性命令、工具结果、助手建议、敏感信息；新记忆与已有记忆向量相似度 ≥0.92 或文本完全相同则合并更新，模型标记 `replaces` 时覆盖对应旧记忆（如搬家、改偏好）
+- 注入（每轮请求前）：importance≥4 的结构化 profile（最多 20 条）常驻；其余用用户问题向量在 pgvector 中 HNSW 召回 top 5（余弦相似度 ≥0.5）按需注入；profile 预算约 800 字、语义召回约 500 字；embedding 冷启动/超时（查询侧 3.5s）或数据库不可用时自动跳过语义召回，聊天不受影响
+- 按设备隔离：App 首次启动生成 `deviceId` 存 AsyncStorage（`cat.deviceId.v1`），`/api/chat` 随请求带上；服务端 `user_id` 用它，未传则 `default`
+- App 输入框下方「🧠 长期记忆」胶囊：底部面板显示当前设备的记忆（内容 / 类型 / 时间），支持逐条删除与清空全部（系统确认框，硬删除）
+
 手机端（`mobile/src/calendar.ts`）的日历策略：
 
 - 权限：`requestCalendarPermissionsAsync`，拒绝则工具返回失败原因，由模型向用户解释
@@ -220,6 +248,8 @@ scp -r server deploy docker-compose.yml root@<服务器IP>:~/cat/
 ssh root@<服务器IP>
 cd ~/cat/server && cp .env.example .env && vim .env   # 填入 DEEPSEEK_API_KEY
 ```
+
+> **长期记忆（可选）**：`docker-compose.yml` 已内置 `pgvector` 与 `ollama` 服务，api 容器默认连接 `postgres://cat:cat_local_dev@pgvector:5432/cat` 与 `http://ollama:11434`；首次启动后需拉 embedding 模型：`docker compose exec ollama ollama pull qwen3-embedding:4b`（约 2.5GB）。内存紧张时可把 `EMBEDDING_MODEL` 设为 `qwen3-embedding:0.6b`、`EMBEDDING_DIM=1024`（需重建 `memories` 表/清空旧数据）或暂不配 `DATABASE_URL` 关闭长期记忆。
 
 ### 方式一：无域名，IP + HTTP 直连（最快）
 
@@ -291,6 +321,13 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - MuMu 里点“从深圳北站到宝安机场怎么坐地铁” → 点回答末尾的“打开高德地图导航” → 高德地图打开**公共交通**路线规划页（深圳北站 → 深圳宝安国际机场，公共交通 tab，1 小时 10 分，地铁 5 号线换 11 号线）；
   - “深圳湾公园附近有什么好吃的？”：`maps_geo` → `maps_around_search`（2 公里内 20 个结果）→ 分类推荐餐厅（约 4.4s，3 步）；
   - MuMu 里点“从深圳北站到宝安机场怎么坐地铁”：三张工具卡片（地图·地址解析 ×2、地图·公交路线，均“完成”）+ 换乘方案回答 + 高德导航链接（Agent 3 步 · 3.7s）。
+- **长期记忆（PostgreSQL + pgvector + qwen3-embedding:4b，已实际验证）**：
+  - 环境：Docker 容器 `cat-pgvector`（PostgreSQL 17.12 + pgvector 1.0.0，监听 `127.0.0.1:5432`）；Ollama `qwen3-embedding:4b`（2560 维，热调用约 32ms）；`/health` 返回 `"memory":"pgvector+qwen3-embedding:4b"`，启动时自动 `CREATE EXTENSION vector`、建 `memories` 表（`halfvec(2560)` + HNSW）并预热 embedding 模型；
+  - 抽取（真实 DeepSeek）：测试设备新建会话说“我叫小张，常住深圳，我不吃辣，我养了一只叫豆豆的猫。” → 回答结束后异步入库 4 条（事实/importance 5 小张、事实/4 常住深圳、偏好/4 不吃辣、事实/3 养了叫豆豆的猫），每条带 2560 维向量；
+  - 跨会话语义召回：新开会话问“我家的宠物叫什么名字？” → 回答“你养的猫叫豆豆呀。”——“豆豆的猫” importance=3 不在常驻 profile，是由 **Qwen3-Embedding + pgvector 相似度召回**注入的；
+  - 冲突更新：再说“对了，我上个月搬到上海了，现在住在上海。” → 模型输出 `replaces` 覆盖旧条目，记忆总数保持 4 条（“用户常住深圳”→“用户上个月从深圳搬到上海，现常住上海”）；新会话问“我现在住在哪个城市？”回答“上海…”；
+  - 删除/清空：`POST /api/memory/delete` 传 `ids` 删除 1 条后剩 3 条；不传 `ids` 清空后剩 0 条；再新开会话问“我家的宠物叫什么名字？”模型回答没有记录；
+  - MuMu 界面：输入框下方「🧠 长期记忆」胶囊 → 底部面板显示记忆（内容、类型、时间），点右侧「删除」弹系统确认框，确认后面板与数据库同步变为 2 条；底部红色「清空全部（N）」可用；空列表提示“还没有长期记忆…”；
 - **每日一句（已实际验证）**：MuMu 打开空会话（欢迎页）显示浅蓝底卡片「今天是12月29日，星期二，愿我们有美好的一天：心里有光，眼里有景，忙有所值，闲有所趣，所求皆如愿，所行皆坦途。」，日期/星期按本机日期生成，4 个建议按钮与输入框都完整可见；
 - **参考来源折叠块（已实际验证）**：MuMu 里“黎曼猜想”回答末尾自动显示收起的「参考来源 · 5 条  展开 ▼」，点一下展开显示 5 条来源（含可点链接）且按钮变「收起 ▲」，再点收回（截图字节数恢复一致）；
 - **会话持久化（已实际验证）**：服务端发一条消息后 `server/data/sessions/<sessionId>.json` 生成（含 user/assistant 消息与 `at` 时间戳）；**重启后端**后同一 sessionId 追问“我最喜欢的城市是哪里？”仍能答出上一轮说过的“杭州”，文件累计 4 条消息；客户端在 MuMu 上发“今天有什么安排”后 **force-stop Expo Go 再重开**，对话（含工具卡片与回答）从本地恢复；客户端用的 sessionId 与服务端落盘文件一致；
@@ -299,7 +336,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 
 ## 已知限制（Demo 范围）
 
-- 会话历史**持久化**：服务端每个会话落盘在 `DATA_DIR/sessions/<sessionId>.json`（Docker 里是 `cat-data` 卷的 `/data/sessions`），每条消息带 `at` 时间戳，文件里留有 `summary` / `memories` 字段作为长期记忆预留；发给模型的上下文仍是最近 40 条（`MAX_HISTORY`），落盘最多保留 500 条
+- 会话历史**持久化**：服务端每个会话落盘在 `DATA_DIR/sessions/<sessionId>.json`（Docker 里是 `cat-data` 卷的 `/data/sessions`），每条消息带 `at` 时间戳；长期记忆独立存放在 PostgreSQL 的 `memories` 表（不随会话文件删除，可在 App 记忆面板里删/清空）；发给模型的上下文仍是最近 40 条（`MAX_HISTORY`），落盘最多保留 500 条
 - 客户端（`ChatScreen`）把消息列表和 `sessionId` 存到本地 AsyncStorage（`cat.chat.items.v1` / `cat.chat.sessionId.v1`），重开 App 或热更新后自动恢复对话并接着用同一个 sessionId；本地失效或换设备时会开始新会话（旧服务端文件仍保留在磁盘上）
 - 挂起中的工具调用轮次（`pendingRuns`）仍只在内存里，10 分钟过期；服务重启会丢弃“等待手机执行工具”的那一轮（已完成的对话不受影响）
 - 对话记录管理为单设备本地存储（`cat.chat.conversations.v2`）：多会话列表/切换/勾选删除/新建对话已支持，删除会同时清理服务端 `data/sessions` 里的会话文件；暂未做跨设备同步、云端会话列表拉取（`GET /api/sessions` 已提供接口，客户端目前只用于删除）
@@ -310,7 +347,8 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - `get_current_location` 依赖 `expo-location`：Android 上需要 Google Play 服务，MuMu（无 GMS）取不到定位时会保底反问出发地；真机/有 GMS 的设备上用 GPS 位置，WGS-84 → GCJ-02 的转换在客户端完成
 - 提醒实现为“系统日历事件 + 到点提醒（alarm）”，依赖系统日历/时钟的通知权限
 - 第三方日历 App 是否显示 Cat 日历里的日程取决于其自身同步机制（例如 Fossify Calendar 使用自己的本地同步库，不实时读 CalendarProvider）
-- 语音输入、分享入口、小组件、长期记忆等未实现
+- 长期记忆的边界：按 `deviceId` 隔离（App 重装/清空数据后视为新用户），无鉴权——知道 `deviceId` 即可读写对应记忆；只抽取稳定事实/偏好/事件/待办（每轮最多 5 条），未做全量会话摘要（`summary` 字段仍预留）；冲突更新依赖模型输出 `replaces` + 0.92 相似度合并；embedding 查询侧超时 3.5s（冷启动未预热时本轮跳过语义召回，仍注入 profile）；pgvector HNSW 对 2560 维用 `halfvec` 类型，若换 0.6B 模型（1024 维）需同时改 `EMBEDDING_DIM` 并重建 `memories` 表
+- 语音输入、分享入口、小组件等未实现
 
 ## 后续可加（按优先级）
 

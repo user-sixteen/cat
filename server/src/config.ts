@@ -33,6 +33,17 @@ export const config = {
     ((process.env.AMAP_MCP_KEY ?? '').trim()
       ? `https://mcp.amap.com/mcp?key=${encodeURIComponent((process.env.AMAP_MCP_KEY ?? '').trim())}`
       : ''),
+  // 长期记忆：PostgreSQL + pgvector（DATABASE_URL 留空则关闭）；embedding 走本地 Ollama
+  databaseUrl: (process.env.DATABASE_URL ?? '').trim(),
+  embeddingBaseUrl: (process.env.EMBEDDING_BASE_URL ?? 'http://127.0.0.1:11434').replace(/\/+$/, ''),
+  embeddingModel: (process.env.EMBEDDING_MODEL ?? 'qwen3-embedding:4b').trim(),
+  embeddingDim: Number(process.env.EMBEDDING_DIM ?? 2560),
+  memoryTopK: Number(process.env.MEMORY_TOP_K ?? 5),
+  memoryMinSimilarity: Number(process.env.MEMORY_MIN_SIMILARITY ?? 0.5),
+  memoryProfileLimit: Number(process.env.MEMORY_PROFILE_LIMIT ?? 20),
 };
+
+/** 长期记忆总开关：配置了 DATABASE_URL 才启用，失败时自动降级 */
+export const memoryEnabled = Boolean(config.databaseUrl);
 
 export const useMock = process.env.LLM_MODE === 'mock' || !config.deepseekApiKey;

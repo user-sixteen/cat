@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { provider } from './llm/index.js';
 import { executeServerTool, getAllToolDefs } from './server-tools.js';
 import { appendMessages, recentMessages } from './session-store.js';
+import { buildMemoryPrompt, scheduleMemoryIngest } from './memory.js';
 import { DEVICE_TOOL_NAMES } from './tools.js';
 import { formatNowForPrompt } from './time.js';
 import type { AgentEvent, ChatMessage, ClientToolResult, ToolCall, Usage } from './types.js';
@@ -14,6 +15,8 @@ const RUN_TTL_MS = 10 * 60 * 1000;
 interface PendingRun {
   id: string;
   sessionId: string;
+  /** 长期记忆的用户键（客户端 deviceId） */
+  userId: string;
   messages: ChatMessage[];
   /** run.messages 里从哪个下标开始是本轮新增的消息（结束时追加落盘） */
   historyStartIndex: number;
@@ -36,8 +39,8 @@ function sweepRuns() {
   }
 }
 
-function buildSystemPrompt(webSearchEnabled = true): string {
-  return [
+function buildSystemPrompt(webSearchEnabled = true, memorySection = ''): string {
+  const lines = [
     '你是 Cat，一个运行在手机上的个人助理 Agent，擅长日程与提醒管理。',
     `当前时间：${formatNowForPrompt()}（Asia/Shanghai，UTC+08:00）。`,
     '',
@@ -53,7 +56,9 @@ function buildSystemPrompt(webSearchEnabled = true): string {
     '7. 用户问路、附近有什么、地点在哪、距离、导航、城市天气等地理位置相关问题时，优先用地图工具（maps_geo、maps_text_search、maps_around_search、maps_direction_driving、maps_direction_transit_integrated、maps_direction_walking、maps_direction_bicycling、maps_weather）。路线规划先用 maps_geo 把地名转成“经度,纬度”坐标，再传给 maps_direction_*（公交用 maps_direction_transit_integrated，骑行用 maps_direction_bicycling）。回答里的导航链接直接原样使用路线规划工具结果里给出的「高德路线规划链接」（amapuri://route/plan/?...&t=0 驾车/1 公交/2 步行/3 骑行/4 火车/10 飞机），不要自己拼链接或改参数；工具结果里附带「高德火车票查询链接」（t=4）或「高德飞机票查询链接」（t=10）时也原样给出。',
     '8. 用户没有说明出发地（例如只说“去机场怎么走”“附近有什么好吃的”）时，绝不要沿用之前对话里出现过的地点当起点，先用 get_current_location 获取手机当前位置作为起点/中心点（把返回的“经度,纬度”直接作为 maps_direction_* 的 origin 或 maps_around_search 的 location），并告诉用户“按你当前位置计算”；如果获取定位失败，再询问用户从哪里出发。',
     '9. 路线推荐必须按距离给出合理组合，不要只查一种方式：① 全程 ≤3 公里：优先查并推荐步行（maps_direction_walking）和骑行（maps_direction_bicycling），可再补一个公交或驾车作对比；② 3–15 公里：查骑行、公交、驾车中合理的 2–3 种并给出首选与理由；③ 15–100 公里：查公交和驾车，并说明步行/骑行是否合适；④ 超过约 100 公里或驾车需 2 小时以上（跨城/长途）：除驾车/公交外必须补充火车/飞机方案——用 web_search 查“出发地 到 目的地 高铁 动车 车次”“出发地 到 目的地 机票 航班”给出大致耗时与票价，并附上工具结果里的「高德火车票查询链接」（t=4）和「高德飞机票查询链接」（t=10）。回答开头先用一两句话给出「推荐方案 + 理由（按距离、时间、费用）」，再分出行方式列出耗时/距离和对应的可点链接。',
-  ].join('\n');
+  ];
+  if (memorySection) lines.push('', memorySection);
+  return lines.join('\n');
 }
 
 function parseArgs(raw: string): Record<string, unknown> {
@@ -152,6 +157,16 @@ async function drive(
     appendMessages(run.sessionId, run.messages.slice(run.historyStartIndex));
     pendingRuns.delete(run.id);
     await emit({ type: 'done', latencyMs: Date.now() - run.startedAt, steps: run.steps, usage: run.usage });
+    // 本轮结束后异步抽取长期记忆（不阻塞回复，失败静默）
+    const lastUser = [...run.messages]
+      .reverse()
+      .find((m) => m.role === 'user' && typeof m.content === 'string' && m.content.trim());
+    scheduleMemoryIngest({
+      userId: run.userId,
+      sessionId: run.sessionId,
+      userText: typeof lastUser?.content === 'string' ? lastUser.content : '',
+      assistantText,
+    });
     return;
   }
 
@@ -164,6 +179,8 @@ async function drive(
 export interface StartRunOptions {
   sessionId: string;
   message: string;
+  /** 长期记忆的用户键（客户端 deviceId）；不传则用 default */
+  userId?: string;
   /** 是否启用联网搜索（默认 true；客户端输入框下方的「联网搜索」按钮可关闭） */
   webSearch?: boolean;
   emit: (event: AgentEvent) => void | Promise<void>;
@@ -171,15 +188,18 @@ export interface StartRunOptions {
 }
 
 /** 第一段：收到用户消息，开始一轮（可能挂起等待手机端执行工具） */
-export async function startRun({ sessionId, message, webSearch = true, emit, signal }: StartRunOptions): Promise<void> {
+export async function startRun({ sessionId, message, userId = 'default', webSearch = true, emit, signal }: StartRunOptions): Promise<void> {
   sweepRuns();
   // 最近 MAX_HISTORY 条作为模型上下文；完整历史已落盘在 data/sessions/<id>.json
   const history = recentMessages(sessionId, MAX_HISTORY);
+  // 长期记忆注入（结构化 profile + Qwen3-Embedding 语义召回）；未启用/失败时为空串
+  const memorySection = await buildMemoryPrompt(userId, message);
   const run: PendingRun = {
     id: randomUUID(),
     sessionId,
+    userId,
     messages: [
-      { role: 'system', content: buildSystemPrompt(webSearch) },
+      { role: 'system', content: buildSystemPrompt(webSearch, memorySection) },
       ...history,
       { role: 'user', content: message },
     ],

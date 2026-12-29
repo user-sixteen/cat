@@ -19,23 +19,27 @@ export const deepseekProvider: LLMProvider = {
   name: `deepseek:${config.deepseekModel}`,
 
   async *streamChat({ messages, tools, signal, toolChoice }: LLMRequest): AsyncGenerator<LLMEvent> {
-    const doFetch = (choice: unknown) =>
-      fetch(`${config.deepseekBaseUrl}/chat/completions`, {
+    const doFetch = (choice: unknown) => {
+      const payload: Record<string, unknown> = {
+        model: config.deepseekModel,
+        messages,
+        stream: true,
+        stream_options: { include_usage: true },
+      };
+      if (tools && tools.length > 0) {
+        payload.tools = tools;
+        payload.tool_choice = choice ?? 'auto';
+      }
+      return fetch(`${config.deepseekBaseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${config.deepseekApiKey}`,
         },
-        body: JSON.stringify({
-          model: config.deepseekModel,
-          messages,
-          tools,
-          tool_choice: choice,
-          stream: true,
-          stream_options: { include_usage: true },
-        }),
+        body: JSON.stringify(payload),
         signal,
       });
+    };
 
     let res = await doFetch(toolChoice ?? 'auto');
 
