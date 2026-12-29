@@ -5,7 +5,7 @@
 - **工具分两类执行**：日历工具（`create_reminder`、`create_calendar_event`、`list_today_schedule`）在手机端由 `expo-calendar` 读写**系统日历**（Android CalendarProvider / iOS EventKit）；`web_search` 和高德地图 MCP 工具在服务端执行
 - **联网搜索**：聊天时涉及实时信息（新闻、天气、股价等）会自动调用 `web_search` 检索网上信息并附参考来源。默认使用 **DeepSeek 官方 Search API**（`POST https://api.deepseek.com/v1/tools/search`，复用 `DEEPSEEK_API_KEY`，支持 `ori_question` 搜索意图、`summary` 长摘要、`date/authority/rerank_score` 等字段，按成功请求计费约 ¥0.005/次）；也可在 `.env` 配置 Tavily / 博查 / Serper 作为替代提供方
 - **参考来源折叠块**：回答末尾的“参考来源 / 参考资料 / 资料来源 / 信息来源”段落会自动抽出来渲染成默认收起的折叠块（标题「参考来源 · N 条」+ 右侧「展开 ▼」），点一下展开来源列表（可点链接）并变为「收起 ▲」，再点收回；旧对话记录里的来源段也会自动折叠
-- **联网搜索开关**：输入框下方有「🌐 联网搜索」胶囊按钮（默认开启、蓝色高亮；点击关闭后变灰显示“（已关闭）”）。**开启时本轮强制搜索**（不分场景）：提示词要求“无论问什么都先调用 web_search 至少一次”，同时服务端在第一步用 `tool_choice: {"type":"function","function":{"name":"web_search"}}` 强制模型先调 `web_search`（若上游不支持对象形式的 tool_choice 会自动退回 `auto` 重试一次），之后恢复正常循环。关闭时本轮 `/api/chat` 带 `webSearch: false`，服务端不下发 `web_search` 工具、提示词注明“联网搜索已关闭”，模型会如实告知并提示用户打开按钮
+- **联网搜索开关**：输入框下方有「🌐 联网搜索（开启）/（关闭）」胶囊按钮（默认开启、蓝色高亮；点击关闭后变灰显示“🌐 联网搜索（关闭）”，再点恢复“🌐 联网搜索（开启）”）。**开启时本轮强制搜索**（不分场景）：提示词要求“无论问什么都先调用 web_search 至少一次”，同时服务端在第一步用 `tool_choice: {"type":"function","function":{"name":"web_search"}}` 强制模型先调 `web_search`（若上游不支持对象形式的 tool_choice 会自动退回 `auto` 重试一次），之后恢复正常循环。关闭时本轮 `/api/chat` 带 `webSearch: false`，服务端不下发 `web_search` 工具、提示词注明“联网搜索已关闭”，模型会如实告知并提示用户打开按钮
 - **高德地图 MCP**：在 `server/.env` 填 `AMAP_MCP_KEY`（高德开放平台「Web服务」类型 Key）后，服务端用官方 MCP SDK 连接 `https://mcp.amap.com/mcp`，把地址解析、地点/周边搜索、驾车/公交/步行路线、天气、导航链接 8 个工具暴露给模型；问路时模型会自己先 `maps_geo` 转坐标再 `maps_direction_*` 规划路线
 - Agent 循环是“可挂起”的两段式：服务端发现手机端工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 把结果回传，服务端继续流式回答；服务端工具（`web_search`）在循环里当场执行并把结果回填给模型
 - 没配 `DEEPSEEK_API_KEY` 时自动进入**离线 mock 模式**，不花钱也能把整条链路跑通
@@ -282,7 +282,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - “今天深圳天气怎么样” → `web_search {"query":"深圳天气"}` + `maps_weather` 查询，回答今天天气并附来源（约 3.1s）；
   - MuMu 里点“今天深圳天气怎么样”：工具卡片显示“工具调用 · 联网搜索 · 完成 · 搜索「深圳天气」：找到 5 条结果（…）”，回答含天气数据和来源链接（Agent 2 步 · 4.1s）；
   - mock 模式下含“搜索/最新/新闻/天气”等词的输入也会触发 `web_search` 工具调用。
-  - 联网搜索开关（已实际验证）：`webSearch:false` 问“最近有什么科技新闻？”→ 无工具调用，回答“联网搜索功能在本轮已关闭…可以点击输入框下方的「联网搜索」按钮开启后，再问我一次”；不传（默认开启）同一问题 → 调用 `web_search` 并给出新闻摘要；MuMu 里输入框下方胶囊按钮默认蓝色“🌐 联网搜索”，点一下变灰“🌐 联网搜索（已关闭）”，再点恢复。
+  - 联网搜索开关（已实际验证）：`webSearch:false` 问“最近有什么科技新闻？”→ 无工具调用，回答“联网搜索功能在本轮已关闭…可以点击输入框下方的「联网搜索」按钮开启后，再问我一次”；不传（默认开启）同一问题 → 调用 `web_search` 并给出新闻摘要；MuMu 里输入框下方胶囊按钮默认蓝色“🌐 联网搜索（开启）”，点一下变灰“🌐 联网搜索（关闭）”，再点恢复。
   - 开启即强制搜索（已实际验证）：默认开启时无论问什么（如“你好”）都会先调用 `web_search`（提示词 + 首步 `tool_choice` 强制 web_search 双保险）；`webSearch:false` 问“你好”→ 无工具调用、直接回答。
 - **高德地图 MCP（真实 DeepSeek + 高德 MCP + 真实 Key，已实际验证）**：
   - “从深圳北站到宝安机场怎么坐地铁？”：`maps_geo` ×2（深圳北站 → 114.025796,22.608443 龙华区；深圳宝安国际机场 → 113.808156,22.636116 宝安区）→ `maps_direction_transit_integrated`（5 个方案，全程约 25 公里）→ 服务端生成 `amapuri://route/plan/?...&sname=深圳北站&dname=深圳宝安国际机场&scity=深圳&dcity=深圳&t=1` → 回答给出换乘方案 + “打开高德地图导航”链接（约 4.5s，3 步）；

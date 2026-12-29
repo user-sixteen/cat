@@ -430,7 +430,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
             accessibilityState={{ checked: webSearchOn }}
           >
             <Text style={[styles.searchToggleText, webSearchOn && styles.searchToggleTextOn]}>
-              🌐 联网搜索{webSearchOn ? '' : '（已关闭）'}
+              🌐 联网搜索{webSearchOn ? '（开启）' : '（关闭）'}
             </Text>
           </Pressable>
         </View>
