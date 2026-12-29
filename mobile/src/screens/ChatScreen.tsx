@@ -1,8 +1,9 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   StyleSheet,
@@ -45,6 +46,62 @@ const SUGGESTIONS = ['今天有什么安排', '明天下午三点和张总开会
 
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}_${Date.now()}_${seq++}`;
+
+/**
+ * 轻量 Markdown 渲染：模型偶尔仍会输出 **加粗**、[标题](链接)、# 标题，
+ * 这里转成 RN 文本节点，避免把 ** 原样显示出来。
+ */
+function renderInline(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  const re = /(\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\s]+\)|`[^`\n]+`)/g;
+  let last = 0;
+  let key = 0;
+  const pushPlain = (s: string) => {
+    if (!s) return;
+    const cleaned = s.replace(/(^|\n)\s*#{1,6}\s+/g, '$1').replace(/\*\*/g, '');
+    out.push(<Text key={`t${key++}`}>{cleaned}</Text>);
+  };
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    pushPlain(text.slice(last, m.index));
+    const tok = m[0];
+    if (tok.startsWith('**')) {
+      out.push(
+        <Text key={`b${key++}`} style={styles.mdBold}>
+          {tok.slice(2, -2)}
+        </Text>,
+      );
+    } else if (tok.startsWith('[')) {
+      const lm = tok.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
+      if (lm) {
+        const [, label, url] = lm;
+        out.push(
+          <Text
+            key={`l${key++}`}
+            style={styles.mdLink}
+            onPress={() => {
+              void Linking.openURL(url).catch(() => {});
+            }}
+          >
+            {label}
+          </Text>,
+        );
+        if (!label.includes(url) && !label.includes('http')) {
+          out.push(<Text key={`u${key++}`}>{` (${url})`}</Text>);
+        }
+      }
+    } else {
+      out.push(
+        <Text key={`c${key++}`} style={styles.mdCode}>
+          {tok.slice(1, -1)}
+        </Text>,
+      );
+    }
+    last = m.index + tok.length;
+  }
+  pushPlain(text.slice(last));
+  return out;
+}
 
 export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => void }) {
   const [items, setItems] = useState<ChatItem[]>([]);
@@ -260,7 +317,9 @@ function MessageBubble({ item }: { item: ChatItem }) {
           <ToolCard key={t.id} step={t} />
         ))}
         {item.text.length > 0 && (
-          <Text style={[styles.assistantText, item.status === 'error' && styles.errorText]}>{item.text}</Text>
+          <Text style={[styles.assistantText, item.status === 'error' && styles.errorText]}>
+            {renderInline(item.text)}
+          </Text>
         )}
         {item.status === 'error' && item.error && item.text.length === 0 && (
           <Text style={styles.errorText}>{item.error}</Text>
@@ -355,6 +414,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   assistantText: { fontSize: 15, lineHeight: 23, color: colors.text },
+  mdBold: { fontWeight: '700' },
+  mdLink: { color: colors.primary, textDecorationLine: 'underline' },
+  mdCode: { fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }), fontSize: 13 },
   errorText: { color: colors.danger, fontSize: 14, lineHeight: 21 },
   waitingRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   waitingText: { fontSize: 13, color: colors.subtext },
