@@ -54,6 +54,13 @@ function formatConvTime(ts: number): string {
   return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+
+/** 欢迎页「每日一句」：日期由本地时间生成，寄语先用固定文案 */
+function formatDailyLine(d: Date = new Date()): string {
+  return `今天是${d.getMonth() + 1}月${d.getDate()}日，星期${WEEKDAYS[d.getDay()]}，愿我们有美好的一天。`;
+}
+
 /**
  * 轻量 Markdown 渲染：模型偶尔仍会输出 **加粗**、[标题](链接)、# 标题，
  * 这里转成 RN 文本节点，避免把 ** 原样显示出来。
@@ -527,6 +534,9 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
       <Text style={styles.emptyDesc}>
         我可以帮你管理日程与提醒：说一句话，我会调用工具把事情落到日程里。
       </Text>
+      <View style={styles.dailyQuote}>
+        <Text style={styles.dailyQuoteText}>{formatDailyLine()}</Text>
+      </View>
       <View style={styles.suggestions}>
         {SUGGESTIONS.map((s) => (
           <Pressable
@@ -718,15 +728,23 @@ const styles = StyleSheet.create({
 
   empty: { paddingHorizontal: 16, paddingBottom: 24 },
   emptyTitle: { fontSize: 22, fontWeight: '700', color: colors.text, marginBottom: 8 },
-  emptyDesc: { fontSize: 14, lineHeight: 21, color: colors.subtext, marginBottom: 16 },
-  suggestions: { gap: 8 },
+  emptyDesc: { fontSize: 14, lineHeight: 21, color: colors.subtext, marginBottom: 10 },
+  dailyQuote: {
+    backgroundColor: colors.primarySoft,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    marginBottom: 10,
+  },
+  dailyQuoteText: { fontSize: 13, lineHeight: 19, fontWeight: '600', color: colors.primary },
+  suggestions: { gap: 6 },
   suggestion: {
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 12,
     paddingHorizontal: 14,
-    paddingVertical: 11,
+    paddingVertical: 9,
   },
   suggestionText: { fontSize: 14, color: colors.text },
 
