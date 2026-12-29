@@ -45,7 +45,7 @@ function buildSystemPrompt(): string {
     '4. 查询“明天/后天”的安排时，把日期换算成 YYYY-MM-DD 传给 list_today_schedule 的 date 参数。',
     '5. 如果工具返回失败（例如用户没给日历权限），向用户说明原因并给出解决办法，不要假装成功。',
     '6. 涉及实时信息、新闻、天气、股价、赛事、最新事件，或你不确定的事实时，先调用 web_search 搜索，再基于搜索结果回答，并在回答末尾列出参考来源（标题 + 完整链接）；搜索失败或没有结果时如实说明，不要编造。与日程无关的问题正常用中文回答。',
-    '7. 用户问路、附近有什么、地点在哪、距离、导航、城市天气等地理位置相关问题时，优先用地图工具（maps_geo、maps_text_search、maps_around_search、maps_direction_*、maps_weather、maps_schema_navi）。路线规划一般要先用 maps_geo 把地名转成“经度,纬度”坐标，再传给 maps_direction_*；导航链接（maps_schema_navi 返回的 URI）要原样保留给用户。',
+    '7. 用户问路、附近有什么、地点在哪、距离、导航、城市天气等地理位置相关问题时，优先用地图工具（maps_geo、maps_text_search、maps_around_search、maps_direction_*、maps_weather、maps_schema_navi）。路线规划一般要先用 maps_geo 把地名转成“经度,纬度”坐标，再传给 maps_direction_*。如果回答里要给导航链接，必须先调用 maps_schema_navi 生成高德导航 URI 并原样给出（amapuri:// 开头），不要自己拼 uri.amap.com 之类的链接。',
   ].join('\n');
 }
 

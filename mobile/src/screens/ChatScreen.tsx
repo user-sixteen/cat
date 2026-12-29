@@ -61,9 +61,13 @@ const nextId = (prefix: string) => `${prefix}_${Date.now()}_${seq++}`;
  */
 function renderInline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /(\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\s]+\)|`[^`\n]+`)/g;
+  const re =
+    /(\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\s]+\)|`[^`\n]+`|https?:\/\/[A-Za-z0-9\-._~:/?#@!$&'*+,;=%]+|amapuri:\/\/[A-Za-z0-9\-._~:/?#@!$&'*+,;=%]+)/g;
   let last = 0;
   let key = 0;
+  const openUrl = (url: string) => {
+    void Linking.openURL(url).catch(() => {});
+  };
   const pushPlain = (s: string) => {
     if (!s) return;
     const cleaned = s.replace(/(^|\n)\s*#{1,6}\s+/g, '$1').replace(/\*\*/g, '');
@@ -84,13 +88,7 @@ function renderInline(text: string): ReactNode[] {
       if (lm) {
         const [, label, url] = lm;
         out.push(
-          <Text
-            key={`l${key++}`}
-            style={styles.mdLink}
-            onPress={() => {
-              void Linking.openURL(url).catch(() => {});
-            }}
-          >
+          <Text key={`l${key++}`} style={styles.mdLink} onPress={() => openUrl(url)}>
             {label}
           </Text>,
         );
@@ -98,6 +96,13 @@ function renderInline(text: string): ReactNode[] {
           out.push(<Text key={`u${key++}`}>{` (${url})`}</Text>);
         }
       }
+    } else if (tok.startsWith('http') || tok.startsWith('amapuri://')) {
+      // 普通 URL / 高德导航 URI：直接可点（amapuri:// 会唤起高德地图 App）
+      out.push(
+        <Text key={`u${key++}`} style={styles.mdLink} onPress={() => openUrl(tok)}>
+          {tok.startsWith('amapuri://') ? '打开高德地图导航' : tok}
+        </Text>,
+      );
     } else {
       out.push(
         <Text key={`c${key++}`} style={styles.mdCode}>
