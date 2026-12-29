@@ -149,6 +149,9 @@ curl -N -X POST http://localhost:8787/api/chat \
 | `create_reminder` | 手机端 | 创建提醒 | `title`、`remind_at`（ISO 8601，带 `+08:00`） |
 | `create_calendar_event` | 手机端 | 创建日程 | `title`、`start_at`，可选 `end_at`（缺省 1 小时）、`location`、`note` |
 | `list_today_schedule` | 手机端 | 查询某天日程/提醒 | `date?`（`YYYY-MM-DD`，缺省今天） |
+| `get_current_location` | 手机端（expo-location） | 获取手机当前位置（WGS-84 → 转成高德 GCJ-02），用于用户没说出发地时的起点/“附近”的中心点 | 无 |
+
+没说出出发地时（如“去宝安机场怎么走”“附近有什么好吃的”）：模型不会沿用历史对话里的旧地点，先调 `get_current_location` 用手机当前位置；定位不可用时（无权限 / 无 GMS 的模拟器超时）会如实说明并反问用户从哪里出发。`expo-location` 在 Android 上依赖 Google Play 服务，MuMu 这类无 GMS 的模拟器取不到定位；真机上会直接使用 GPS 位置。
 
 联网搜索的配置（`server/.env`）：
 
@@ -282,7 +285,8 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - 工具在手机端执行，因此 **Web 端无法使用日程功能**（会提示到 Android / iOS 上运行）
 - 没有工具确认门禁（写操作直接执行）、无鉴权/限流、CORS 全开
 - 联网搜索默认走 Bing RSS（非官方接口，可能限流或结果质量波动）；生产环境建议在 `server/.env` 配 Tavily / 博查 / Serper 的 Key
-- 高德地图 MCP 依赖 `AMAP_MCP_KEY`（Web 服务 Key）与高德开放平台的免费配额；地图 MCP 是远程服务，受限流/不可用影响时本轮会自动退回不带地图工具的对话；没有接入手机定位（“附近”用 `maps_geo` 解析出的坐标或模型推断的城市）
+- 高德地图 MCP 依赖 `AMAP_MCP_KEY`（Web 服务 Key）与高德开放平台的免费配额；地图 MCP 是远程服务，受限流/不可用影响时本轮会自动退回不带地图工具的对话
+- `get_current_location` 依赖 `expo-location`：Android 上需要 Google Play 服务，MuMu（无 GMS）取不到定位时会保底反问出发地；真机/有 GMS 的设备上用 GPS 位置，WGS-84 → GCJ-02 的转换在客户端完成
 - 提醒实现为“系统日历事件 + 到点提醒（alarm）”，依赖系统日历/时钟的通知权限
 - 第三方日历 App 是否显示 Cat 日历里的日程取决于其自身同步机制（例如 Fossify Calendar 使用自己的本地同步库，不实时读 CalendarProvider）
 - 语音输入、分享入口、小组件、长期记忆等未实现

@@ -40,6 +40,7 @@ const TOOL_LABELS: Record<string, string> = {
   create_calendar_event: '创建日程',
   list_today_schedule: '查询日程',
   web_search: '联网搜索',
+  get_current_location: '获取当前位置',
   maps_geo: '地图·地址解析',
   maps_text_search: '地图·地点搜索',
   maps_around_search: '地图·周边搜索',
@@ -50,7 +51,7 @@ const TOOL_LABELS: Record<string, string> = {
   maps_schema_navi: '地图·导航链接',
 };
 
-const SUGGESTIONS = ['今天有什么安排', '明天下午三点和张总开会', '今天深圳天气怎么样', '从深圳北站到宝安机场怎么坐地铁'];
+const SUGGESTIONS = ['今天有什么安排', '明天下午三点和张总开会', '今天深圳天气怎么样', '去宝安机场怎么走'];
 
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}_${Date.now()}_${seq++}`;

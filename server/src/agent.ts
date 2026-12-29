@@ -46,6 +46,7 @@ function buildSystemPrompt(): string {
     '5. 如果工具返回失败（例如用户没给日历权限），向用户说明原因并给出解决办法，不要假装成功。',
     '6. 涉及实时信息、新闻、天气、股价、赛事、最新事件，或你不确定的事实时，先调用 web_search 搜索，再基于搜索结果回答，并在回答末尾列出参考来源（标题 + 完整链接）；搜索失败或没有结果时如实说明，不要编造。与日程无关的问题正常用中文回答。',
     '7. 用户问路、附近有什么、地点在哪、距离、导航、城市天气等地理位置相关问题时，优先用地图工具（maps_geo、maps_text_search、maps_around_search、maps_direction_*、maps_weather）。路线规划一般要先用 maps_geo 把地名转成“经度,纬度”坐标，再传给 maps_direction_*（公交用 maps_direction_transit_integrated）。如果回答里要给导航链接，直接原样使用路线规划工具结果里给出的「高德路线规划链接」（amapuri://route/plan/?...，已按出行方式带好 t 参数：0 驾车 1 公交 2 步行 3 骑行），不要自己拼链接或修改参数；没有该链接时就不要给导航链接。',
+    '8. 用户没有说明出发地（例如只说“去机场怎么走”“附近有什么好吃的”）时，绝不要沿用之前对话里出现过的地点当起点，先用 get_current_location 获取手机当前位置作为起点/中心点（把返回的“经度,纬度”直接作为 maps_direction_* 的 origin 或 maps_around_search 的 location），并告诉用户“按你当前位置计算”；如果获取定位失败，再询问用户从哪里出发。',
   ].join('\n');
 }
 

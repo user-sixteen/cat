@@ -1,6 +1,7 @@
 import * as Calendar from 'expo-calendar/legacy';
 import { Platform } from 'react-native';
 import type { ClientToolResult } from './api';
+import { getCurrentLocation } from './location';
 
 const REMINDER_MARK = '[Cat:提醒]';
 const LEGACY_REMINDER_MARK = '[Muse:提醒]';
@@ -244,6 +245,14 @@ export async function executeDeviceTool(
         }
         const message = `${d} 共 ${events.length} 项：\n${events.map(describeItem).join('\n')}`;
         return { id, ok: true, summary: message, message, data: { date: d, events } };
+      }
+      case 'get_current_location': {
+        const loc = await getCurrentLocation();
+        const coord = `${loc.lng},${loc.lat}`;
+        const acc = loc.accuracy ? `（精度约 ${Math.round(loc.accuracy)} 米）` : '';
+        const summary = `当前位置：${coord}${acc}`;
+        const message = `用户手机当前位置（GCJ-02 坐标，可直接作为地图工具的 origin/location 参数）：经度 ${loc.lng}，纬度 ${loc.lat}${acc}。`;
+        return { id, ok: true, summary, message, data: { ...loc, coordType: 'gcj02' } };
       }
       default:
         return { id, ok: false, summary: `未知工具：${name}`, message: `未知工具：${name}` };

@@ -5,7 +5,12 @@ import type { ToolDef } from './types.js';
  * - 服务端工具（web_search）：在 Agent 循环里直接执行（见 server-tools.ts）
  * - 手机端工具（日历/提醒/查询）：模型发出 tool_calls → 服务端挂起本轮并发 tool_pending → App 用 expo-calendar 执行后调 /api/chat/resume 回传结果
  */
-export const DEVICE_TOOL_NAMES = new Set(['create_reminder', 'create_calendar_event', 'list_today_schedule']);
+export const DEVICE_TOOL_NAMES = new Set([
+  'create_reminder',
+  'create_calendar_event',
+  'list_today_schedule',
+  'get_current_location',
+]);
 
 export const toolDefs: ToolDef[] = [
   {
@@ -26,6 +31,15 @@ export const toolDefs: ToolDef[] = [
         required: ['query'],
         additionalProperties: false,
       },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_current_location',
+      description:
+        '获取用户手机当前所在位置的经纬度（GCJ-02，可直接作为地图工具的 origin/location 参数）。当用户没有说明出发地（例如只说“去机场怎么走”“附近有什么好吃的”）时，先调用本工具获取当前位置作为起点/中心点；不要沿用历史对话里出现过的旧地点。',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
     },
   },
   {
