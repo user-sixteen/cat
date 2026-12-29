@@ -138,8 +138,9 @@ const EVENT_STOP = ['帮我', '请', '麻烦', '安排', '创建', '新建', '�
 export const mockProvider: LLMProvider = {
   name: 'mock',
 
-  async *streamChat({ messages }: LLMRequest): AsyncGenerator<LLMEvent> {
+  async *streamChat({ messages, tools }: LLMRequest): AsyncGenerator<LLMEvent> {
     await sleep(120);
+    const hasWebSearch = (tools ?? []).some((t) => t.function?.name === 'web_search');
     const last = messages[messages.length - 1];
     if (!last) return;
 
@@ -194,7 +195,11 @@ export const mockProvider: LLMProvider = {
     }
 
     if (/(搜索|搜一下|搜搜|查一下|查查|最新|新闻|天气|股价|比分|热搜|联网)/.test(text)) {
-      yield toolCall('web_search', { query: text });
+      if (hasWebSearch) {
+        yield toolCall('web_search', { query: text });
+      } else {
+        yield* streamText('（离线演示模式）联网搜索已关闭，点击输入框下方的「联网搜索」按钮开启后再试。');
+      }
       return;
     }
 

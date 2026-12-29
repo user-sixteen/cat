@@ -127,6 +127,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const [items, setItems] = useState<ChatItem[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [webSearchOn, setWebSearchOn] = useState(true);
   const [hydrated, setHydrated] = useState(false);
   const sessionIdRef = useRef('');
   const listRef = useRef<FlatList<ChatItem>>(null);
@@ -257,7 +258,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
       };
 
       try {
-        await streamChat({ sessionId: sessionIdRef.current, message, onEvent });
+        await streamChat({ sessionId: sessionIdRef.current, message, webSearch: webSearchOn, onEvent });
 
         // 工具在手机端执行（读写系统日历）；执行完把结果回传，让服务端继续本轮 Agent 循环
         let guard = 0;
@@ -298,7 +299,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
         scrollToEnd();
       }
     },
-    [input, sending, patchAssistant, scrollToEnd, onScheduleChanged],
+    [input, sending, webSearchOn, patchAssistant, scrollToEnd, onScheduleChanged],
   );
 
   return (
@@ -325,33 +326,51 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
       />
 
       <View style={styles.inputBar}>
-        <TextInput
-          style={styles.input}
-          value={input}
-          onChangeText={setInput}
-          placeholder="例如：明天下午三点和张总开会"
-          placeholderTextColor={colors.faint}
-          multiline
-          maxLength={500}
-          editable={!sending}
-          returnKeyType="send"
-          onSubmitEditing={() => void send()}
-        />
-        <Pressable
-          style={({ pressed }) => [
-            styles.sendBtn,
-            (sending || !input.trim()) && styles.sendBtnDisabled,
-            pressed && styles.pressed,
-          ]}
-          onPress={() => void send()}
-          disabled={sending || !input.trim()}
-        >
-          {sending ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Text style={styles.sendText}>发送</Text>
-          )}
-        </Pressable>
+        <View style={styles.inputRow}>
+          <TextInput
+            style={styles.input}
+            value={input}
+            onChangeText={setInput}
+            placeholder="例如：明天下午三点和张总开会"
+            placeholderTextColor={colors.faint}
+            multiline
+            maxLength={500}
+            editable={!sending}
+            returnKeyType="send"
+            onSubmitEditing={() => void send()}
+          />
+          <Pressable
+            style={({ pressed }) => [
+              styles.sendBtn,
+              (sending || !input.trim()) && styles.sendBtnDisabled,
+              pressed && styles.pressed,
+            ]}
+            onPress={() => void send()}
+            disabled={sending || !input.trim()}
+          >
+            {sending ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={styles.sendText}>发送</Text>
+            )}
+          </Pressable>
+        </View>
+        <View style={styles.toggleRow}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.searchToggle,
+              webSearchOn && styles.searchToggleOn,
+              pressed && styles.pressed,
+            ]}
+            onPress={() => setWebSearchOn((v) => !v)}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: webSearchOn }}
+          >
+            <Text style={[styles.searchToggleText, webSearchOn && styles.searchToggleTextOn]}>
+              🌐 联网搜索{webSearchOn ? '' : '（已关闭）'}
+            </Text>
+          </Pressable>
+        </View>
       </View>
     </KeyboardAvoidingView>
   );
@@ -608,8 +627,6 @@ const styles = StyleSheet.create({
   toolArgs: { fontSize: 11, lineHeight: 16, color: colors.faint },
 
   inputBar: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
     gap: 8,
     paddingHorizontal: 12,
     paddingTop: 8,
@@ -618,6 +635,21 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center' },
+  searchToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bg,
+  },
+  searchToggleOn: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+  searchToggleText: { fontSize: 12, fontWeight: '600', color: colors.subtext },
+  searchToggleTextOn: { color: colors.primary },
   input: {
     flex: 1,
     minHeight: 42,

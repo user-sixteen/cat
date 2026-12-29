@@ -89,13 +89,15 @@ async function readSSE(res: Response, onEvent: (event: ServerEvent) => void): Pr
 export async function streamChat(opts: {
   sessionId: string;
   message: string;
+  /** 是否启用联网搜索（默认 true，对应输入框下方的「联网搜索」按钮） */
+  webSearch?: boolean;
   signal?: AbortSignal;
   onEvent: (event: ServerEvent) => void;
 }): Promise<void> {
   const res = await httpFetch(`${API_BASE}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({ sessionId: opts.sessionId, message: opts.message }),
+    body: JSON.stringify({ sessionId: opts.sessionId, message: opts.message, webSearch: opts.webSearch }),
     signal: opts.signal,
   });
   if (!res.ok) {

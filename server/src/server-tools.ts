@@ -10,19 +10,21 @@ export interface ServerToolOutcome {
   data?: unknown;
 }
 
-/** 发给模型的完整工具列表：基础工具（web_search + 日历）+ 高德 MCP 工具（配置了 AMAP_MCP_KEY 时） */
-export async function getAllToolDefs(): Promise<ToolDef[]> {
-  if (!mapEnabled) return baseToolDefs;
+/** 发给模型的完整工具列表：基础工具（web_search + 日历）+ 高德 MCP 工具（配置了 AMAP_MCP_KEY 时）；webSearch=false 时不提供联网搜索工具 */
+export async function getAllToolDefs(options: { webSearch?: boolean } = {}): Promise<ToolDef[]> {
+  const base =
+    options.webSearch === false ? baseToolDefs.filter((t) => t.function.name !== 'web_search') : baseToolDefs;
+  if (!mapEnabled) return base;
   try {
     const mapTools = await getMapToolDefs();
     const defs: ToolDef[] = mapTools.map((t) => ({
       type: 'function',
       function: { name: t.name, description: t.description, parameters: t.inputSchema },
     }));
-    return [...baseToolDefs, ...defs];
+    return [...base, ...defs];
   } catch (err) {
     console.warn('[mcp] 获取高德地图工具失败，本轮不提供地图工具:', err instanceof Error ? err.message : err);
-    return baseToolDefs;
+    return base;
   }
 }
 

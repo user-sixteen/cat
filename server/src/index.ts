@@ -76,12 +76,16 @@ app.post('/api/chat', async (c) => {
   } catch {
     return c.json({ error: '请求体需为 JSON' }, 400);
   }
-  const input = (body ?? {}) as { message?: unknown; sessionId?: unknown };
+  const input = (body ?? {}) as { message?: unknown; sessionId?: unknown; webSearch?: unknown };
   const message = typeof input.message === 'string' ? input.message.trim() : '';
   if (!message) return c.json({ error: 'message 不能为空' }, 400);
   const sessionId = typeof input.sessionId === 'string' && input.sessionId ? input.sessionId : randomUUID();
+  if (input.webSearch !== undefined && typeof input.webSearch !== 'boolean') {
+    return c.json({ error: 'webSearch 需为 boolean' }, 400);
+  }
+  const webSearch = input.webSearch !== false;
 
-  return sse(c, (emit, signal) => startRun({ sessionId, message, emit, signal }));
+  return sse(c, (emit, signal) => startRun({ sessionId, message, webSearch, emit, signal }));
 });
 
 app.post('/api/chat/resume', async (c) => {
