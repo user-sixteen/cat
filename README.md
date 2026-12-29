@@ -3,7 +3,7 @@
 聊天 + 日程助手 demo：客户端 **Expo（React Native + TypeScript）**，后端 **Hono + Node（TypeScript）**，模型 **DeepSeek（OpenAI 兼容接口）**，**手写 Agent 循环**。
 
 - **工具分两类执行**：日历工具（`create_reminder`、`create_calendar_event`、`list_today_schedule`）在手机端由 `expo-calendar` 读写**系统日历**（Android CalendarProvider / iOS EventKit）；`web_search` 和高德地图 MCP 工具在服务端执行
-- **联网搜索**：聊天时涉及实时信息（新闻、天气、股价等）会自动调用 `web_search` 检索网上信息并附参考来源。默认用免 Key 的 Bing RSS（国内可直连），配 Key 后可用 Tavily / 博查 / Serper；会抓取前 2 条结果的正文摘录，搜索词自动去掉日期词以提升结果质量
+- **联网搜索**：聊天时涉及实时信息（新闻、天气、股价等）会自动调用 `web_search` 检索网上信息并附参考来源。默认使用 **DeepSeek 官方 Search API**（`POST https://api.deepseek.com/v1/tools/search`，复用 `DEEPSEEK_API_KEY`，支持 `ori_question` 搜索意图、`summary` 长摘要、`date/authority/rerank_score` 等字段，按成功请求计费约 ¥0.005/次）；也可在 `.env` 配置 Tavily / 博查 / Serper 作为替代提供方
 - **联网搜索开关**：输入框下方有「🌐 联网搜索」胶囊按钮（默认开启、蓝色高亮；点击关闭后变灰显示“（已关闭）”）。**开启时本轮强制搜索**（不分场景）：提示词要求“无论问什么都先调用 web_search 至少一次”，同时服务端在第一步用 `tool_choice: {"type":"function","function":{"name":"web_search"}}` 强制模型先调 `web_search`（若上游不支持对象形式的 tool_choice 会自动退回 `auto` 重试一次），之后恢复正常循环。关闭时本轮 `/api/chat` 带 `webSearch: false`，服务端不下发 `web_search` 工具、提示词注明“联网搜索已关闭”，模型会如实告知并提示用户打开按钮
 - **高德地图 MCP**：在 `server/.env` 填 `AMAP_MCP_KEY`（高德开放平台「Web服务」类型 Key）后，服务端用官方 MCP SDK 连接 `https://mcp.amap.com/mcp`，把地址解析、地点/周边搜索、驾车/公交/步行路线、天气、导航链接 8 个工具暴露给模型；问路时模型会自己先 `maps_geo` 转坐标再 `maps_direction_*` 规划路线
 - Agent 循环是“可挂起”的两段式：服务端发现手机端工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 把结果回传，服务端继续流式回答；服务端工具（`web_search`）在循环里当场执行并把结果回填给模型
@@ -35,7 +35,7 @@
 │   │   ├── server-tools.ts  # 服务端执行的工具（web_search + 高德地图 MCP 工具适配）
 │   │   ├── session-store.ts # 会话历史落盘：data/sessions/<sessionId>.json（带时间戳，预留 summary/memories 给长期记忆）
 │   │   ├── mcp.ts           # 高德地图 MCP 客户端（@modelcontextprotocol/sdk）
-│   │   ├── search.ts        # 搜索提供方：bing（免 Key）/ tavily / bocha / serper
+│   │   ├── search.ts        # 搜索提供方：deepseek（官方 Search API，默认）/ tavily / bocha / serper
 │   │   ├── time.ts          # 北京时间处理
 │   │   └── llm/
 │   │       ├── deepseek.ts  # DeepSeek 流式 + tool_calls 解析
@@ -161,16 +161,16 @@ curl -N -X POST http://localhost:8787/api/chat \
 联网搜索的配置（`server/.env`）：
 
 ```
-SEARCH_PROVIDER=auto          # auto / bing / tavily / bocha / serper / off
-TAVILY_API_KEY=               # 可选，配了 auto 会优先用
+SEARCH_PROVIDER=auto          # auto / deepseek / tavily / bocha / serper / off
+TAVILY_API_KEY=               # 可选
 BOCHA_API_KEY=                # 可选（博查 web-search）
 SERPER_API_KEY=               # 可选（Google Serper）
-# SEARCH_FETCH_PAGES=2        # 抓取前几条结果的正文摘录，0 关闭，默认 2
 ```
 
-- `auto`：有 Key 的优先（tavily → bocha → serper），都没有就用免 Key 的 Bing RSS
-- 搜索词会先做简化（去掉 `2026年12月29日`、`今天/现在` 等词），因为 Bing RSS 对长句 + 日期效果差
-- 搜索结果是 `{title, url, snippet}`；对 Bing/Serper 还会抓取前 `SEARCH_FETCH_PAGES` 条结果页正文（去标签、1200 字），模型据此回答并在末尾列出参考来源
+- `auto`：优先 DeepSeek 官方 Search API（只要配了 `DEEPSEEK_API_KEY` 就用它；不需要额外的搜索 Key），其次按配置的 Key 用 tavily → bocha → serper，都没有就关闭联网搜索（`off`）
+- DeepSeek 搜索请求：`{ query: <模型生成的搜索词>, count, ori_question: <用户原始问题> }`，返回的 `title / url / summary（约 600–800 字，给模型读）` 映射为 `{title, url, snippet}`，并在 snippet 里带上站点/发布日期/是否权威来源；`rerank_score` 高的排在前面
+- 计费：DeepSeek Search API 按成功请求次数（HTTP 200 且 `results` 非空）收费，每 1,000 次 5 元，`count` 不影响价格
+- 搜索结果是统一的 `{title, url, snippet}`，模型据此回答并在末尾列出参考来源
 
 高德地图 MCP 的配置（`server/.env`）：
 
@@ -276,12 +276,13 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - “日程”页从系统日历读出当天安排（支持 `‹ ›` 前后切日期与“回到今天”，例如切到 12月29日 能看到“和张总开会 15:00–16:00”“和王总开会 15:00–18:00”）；今天没有安排时还会提示“明天有 N 项安排”的快捷入口；可删除；
   - 点击“今天有什么安排” → 工具卡片“查询日程 · 2026-12-28 共 1 项：- [提醒] 12月28日 20:00 吃药” → 模型回答“今天只有 1 项安排：20:00 吃药…”；
   - 系统日历权限弹窗（Expo Go → 读写日历）已授予并通过。
-- **联网搜索（真实 DeepSeek + 免 Key 的 Bing RSS，已实际验证）**：
-  - 后端直测“今天深圳天气怎么样？”：模型调用 `web_search {"query":"深圳天气"}` → 找到 5 条结果（中国天气网、深圳气象局等）+ 正文摘录 → 回答“深圳今天（12月29日）晴，13～20℃…”并附参考来源，约 2.4s；
+- **联网搜索（真实 DeepSeek + DeepSeek 官方 Search API，已实际验证）**：
+  - `/health` 显示 `"search":"deepseek"`；“黎曼猜想” → 模型调用 `web_search {"query":"黎曼猜想 最新进展"}` → DeepSeek 搜索返回 5 条相关结果（院士资讯、黎曼猜想被证明的报道等）→ 回答结合搜索给出基本情况与最新进展（约 5.2s）；
+  - “今天深圳天气怎么样” → `web_search {"query":"深圳天气"}` + `maps_weather` 查询，回答今天天气并附来源（约 3.1s）；
   - MuMu 里点“今天深圳天气怎么样”：工具卡片显示“工具调用 · 联网搜索 · 完成 · 搜索「深圳天气」：找到 5 条结果（…）”，回答含天气数据和来源链接（Agent 2 步 · 4.1s）；
   - mock 模式下含“搜索/最新/新闻/天气”等词的输入也会触发 `web_search` 工具调用。
   - 联网搜索开关（已实际验证）：`webSearch:false` 问“最近有什么科技新闻？”→ 无工具调用，回答“联网搜索功能在本轮已关闭…可以点击输入框下方的「联网搜索」按钮开启后，再问我一次”；不传（默认开启）同一问题 → 调用 `web_search` 并给出新闻摘要；MuMu 里输入框下方胶囊按钮默认蓝色“🌐 联网搜索”，点一下变灰“🌐 联网搜索（已关闭）”，再点恢复。
-  - 开启即强制搜索（已实际验证）：默认开启时问“黎曼猜想”→ 强制调用了 `web_search`（两次），因 Bing 返回结果与数学概念无关，模型如实说明并只给出“非搜索结果的已有知识”；问“你好”→ 同样先调用了 `web_search`（不分场景），回答问候并带热榜话题；`webSearch:false` 问“你好”→ 无工具调用。
+  - 开启即强制搜索（已实际验证）：默认开启时无论问什么（如“你好”）都会先调用 `web_search`（提示词 + 首步 `tool_choice` 强制 web_search 双保险）；`webSearch:false` 问“你好”→ 无工具调用、直接回答。
 - **高德地图 MCP（真实 DeepSeek + 高德 MCP + 真实 Key，已实际验证）**：
   - “从深圳北站到宝安机场怎么坐地铁？”：`maps_geo` ×2（深圳北站 → 114.025796,22.608443 龙华区；深圳宝安国际机场 → 113.808156,22.636116 宝安区）→ `maps_direction_transit_integrated`（5 个方案，全程约 25 公里）→ 服务端生成 `amapuri://route/plan/?...&sname=深圳北站&dname=深圳宝安国际机场&scity=深圳&dcity=深圳&t=1` → 回答给出换乘方案 + “打开高德地图导航”链接（约 4.5s，3 步）；
   - 按距离推荐（已实际验证）：短途“从深圳北站到民治地铁站怎么走”（约 2.3km）→ 查步行 + 骑行 + 公交，推荐地铁并给出“地铁/步行/骑行”三种链接（t=1/2/3）；中途“从深圳北站到深圳湾公园怎么走”（约 13km）→ 查公交 + 驾车，推荐地铁并说明步行/骑行不合适（t=1/0）；长途“从深圳北站到北京怎么走”（约 2150km）→ 查公交 + 驾车，服务端自动附 `t=4` 火车票链接和 `t=10` 飞机票链接，模型用 `web_search` 查高铁/航班后推荐高铁并给出飞机方案（回答里同时带 t=4 / t=1 / t=10 / t=0 四种链接，约 8.5s，3 步）；
@@ -290,7 +291,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - MuMu 里点“从深圳北站到宝安机场怎么坐地铁”：三张工具卡片（地图·地址解析 ×2、地图·公交路线，均“完成”）+ 换乘方案回答 + 高德导航链接（Agent 3 步 · 3.7s）。
 - **会话持久化（已实际验证）**：服务端发一条消息后 `server/data/sessions/<sessionId>.json` 生成（含 user/assistant 消息与 `at` 时间戳）；**重启后端**后同一 sessionId 追问“我最喜欢的城市是哪里？”仍能答出上一轮说过的“杭州”，文件累计 4 条消息；客户端在 MuMu 上发“今天有什么安排”后 **force-stop Expo Go 再重开**，对话（含工具卡片与回答）从本地恢复；客户端用的 sessionId 与服务端落盘文件一致；
 - **对话记录管理（已实际验证）**：对话页顶部有「对话记录（N）」和「＋ 新对话」按钮。点「＋ 新对话」新建空会话（`对话记录（2）`）；点「对话记录」弹出底部面板：每条对话带勾选框（点方框勾选、点标题切换会话，右上角「全选/取消全选」），勾选后底部红色「删除所选（1）」可点，弹出系统确认框「删除对话」→ 确认后列表只剩 1 条、当前会话变为剩余对话，并调用 `/api/sessions/delete` 把服务端对应 `sess_*.json` 也删掉（实测旧会话文件已消失，新会话文件保留）；旧版单会话 AsyncStorage 数据自动迁移为一条对话记录；
-- **未验证项**：① Docker 镜像构建（本机 Docker daemon 未启动，已用 `docker compose config` 校验配置语法）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（Bing RSS），航班票价的搜索结果质量一般，回答会如实说明查不到，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面。
+- **未验证项**：① Docker 镜像构建（本机 Docker daemon 未启动，已用 `docker compose config` 校验配置语法）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（DeepSeek Search API）与模型已有知识，航班实时票价不保证能查到，回答会如实说明，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面。
 
 ## 已知限制（Demo 范围）
 
@@ -300,7 +301,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - 对话记录管理为单设备本地存储（`cat.chat.conversations.v2`）：多会话列表/切换/勾选删除/新建对话已支持，删除会同时清理服务端 `data/sessions` 里的会话文件；暂未做跨设备同步、云端会话列表拉取（`GET /api/sessions` 已提供接口，客户端目前只用于删除）
 - 工具在手机端执行，因此 **Web 端无法使用日程功能**（会提示到 Android / iOS 上运行）
 - 没有工具确认门禁（写操作直接执行）、无鉴权/限流、CORS 全开
-- 联网搜索默认走 Bing RSS（非官方接口，可能限流或结果质量波动）；生产环境建议在 `server/.env` 配 Tavily / 博查 / Serper 的 Key
+- 联网搜索默认走 DeepSeek 官方 Search API，按成功请求计费（¥5 / 1,000 次，单次约 ¥0.005），账号级 QPS 100；`SEARCH_PROVIDER=off` 可关闭搜索；也可切换为 Tavily / 博查 / Serper
 - 高德地图 MCP 依赖 `AMAP_MCP_KEY`（Web 服务 Key）与高德开放平台的免费配额；地图 MCP 是远程服务，受限流/不可用影响时本轮会自动退回不带地图工具的对话
 - `get_current_location` 依赖 `expo-location`：Android 上需要 Google Play 服务，MuMu（无 GMS）取不到定位时会保底反问出发地；真机/有 GMS 的设备上用 GPS 位置，WGS-84 → GCJ-02 的转换在客户端完成
 - 提醒实现为“系统日历事件 + 到点提醒（alarm）”，依赖系统日历/时钟的通知权限

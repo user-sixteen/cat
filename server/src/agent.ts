@@ -111,9 +111,13 @@ async function drive(
           continue;
         }
         await emit({ type: 'tool_call', id: tc.id, name, arguments: args });
+        // 用户原始问题：作为 DeepSeek Search API 的 ori_question，帮助理解搜索意图
+        const userQuestion = [...run.messages]
+          .reverse()
+          .find((m) => m.role === 'user' && typeof m.content === 'string' && m.content.trim())?.content;
         let outcome: Awaited<ReturnType<typeof executeServerTool>>;
         try {
-          outcome = await executeServerTool(name, args, signal);
+          outcome = await executeServerTool(name, args, signal, { userQuestion: userQuestion ?? undefined });
         } catch (err) {
           const msg = err instanceof Error ? err.message : '工具执行失败';
           outcome = { ok: false, summary: msg, message: `工具执行失败：${msg}` };

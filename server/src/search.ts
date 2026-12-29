@@ -6,137 +6,91 @@ export interface SearchResult {
   snippet: string;
 }
 
-export type SearchProviderName = 'bing' | 'tavily' | 'bocha' | 'serper' | 'off';
+export type SearchProviderName = 'deepseek' | 'tavily' | 'bocha' | 'serper' | 'off';
 
 /**
  * 搜索提供方选择：
- * SEARCH_PROVIDER 显式指定（bing / tavily / bocha / serper / off）；
- * auto 时有 Key 的优先（tavily → bocha → serper），都没有就用免 Key 的 Bing RSS。
+ * SEARCH_PROVIDER 显式指定（deepseek / tavily / bocha / serper / off）；
+ * auto 时优先 DeepSeek 官方 Search API（复用 DEEPSEEK_API_KEY），其次 tavily → bocha → serper，都没有就关闭。
  */
 export function resolveSearchProvider(): SearchProviderName {
   const forced = (process.env.SEARCH_PROVIDER ?? 'auto').trim().toLowerCase();
   if (forced === 'off' || forced === 'none') return 'off';
-  if (forced === 'bing' || forced === 'tavily' || forced === 'bocha' || forced === 'serper') return forced;
+  if (forced === 'deepseek' || forced === 'tavily' || forced === 'bocha' || forced === 'serper') return forced;
+  if (config.deepseekApiKey) return 'deepseek';
   if (config.tavilyApiKey) return 'tavily';
   if (config.bochaApiKey) return 'bocha';
   if (config.serperApiKey) return 'serper';
-  return 'bing';
+  return 'off';
 }
 
 export const searchProviderName = resolveSearchProvider();
 
 const SEARCH_TIMEOUT_MS = 10_000;
-const PAGE_FETCH_TIMEOUT_MS = 6_000;
-const PAGE_TEXT_LIMIT = 1200;
-/** 抓取前几条结果的正文摘录（0 关闭），默认 2 条；对 Bing / Serper 这类只有短摘要的源更有用 */
-const PAGE_FETCH_COUNT = (() => {
-  const raw = process.env.SEARCH_FETCH_PAGES;
-  if (raw === undefined || raw.trim() === '') return 2;
-  const n = Number(raw);
-  return Number.isFinite(n) ? Math.max(0, Math.min(3, Math.trunc(n))) : 2;
-})();
 
-function decodeEntities(s: string): string {
-  return s
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)))
-    .replace(/&amp;/g, '&');
-}
-
-function stripTags(s: string): string {
-  return decodeEntities(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
-}
-
-function firstTag(block: string, tag: string): string {
-  const m = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, 'i'));
-  return m ? decodeEntities(m[1]).trim() : '';
-}
-
-function fetchWithTimeout(url: string, init: RequestInit, signal?: AbortSignal, timeoutMs = SEARCH_TIMEOUT_MS): Promise<Response> {
-  const timeout = AbortSignal.timeout(timeoutMs);
+function fetchWithTimeout(url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+  const timeout = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
   return fetch(url, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
 }
 
-function detectCharset(buf: ArrayBuffer, contentType: string | null): string {
-  const fromHeader = contentType?.match(/charset=["']?([\w-]+)/i)?.[1];
-  if (fromHeader) return fromHeader.toLowerCase();
-  const head = new TextDecoder('latin1').decode(buf.slice(0, 2048));
-  const fromMeta = head.match(/<meta[^>]+charset=["']?\s*([\w-]+)/i)?.[1];
-  return (fromMeta ?? 'utf-8').toLowerCase();
+interface DeepSeekSearchResponse {
+  type?: string;
+  results?: Array<{
+    rerank_score?: number;
+    title?: string;
+    url?: string;
+    snippet?: string;
+    summary?: string;
+    date?: string | null;
+    authority?: number;
+    site_name?: string | null;
+  }>;
 }
 
-/** 抓取结果页正文纯文本（用于给模型补充实际内容，失败返回空字符串） */
-async function fetchPageText(url: string, signal?: AbortSignal): Promise<string> {
+/** DeepSeek 官方 Search API（POST /v1/tools/search），按成功请求次数计费（约 ¥0.005/次） */
+async function searchDeepSeek(
+  query: string,
+  limit: number,
+  oriQuestion?: string,
+  signal?: AbortSignal,
+): Promise<SearchResult[]> {
+  if (!config.deepseekApiKey) throw new Error('DeepSeek API Key 未配置（DEEPSEEK_API_KEY）');
+  const base = config.deepseekBaseUrl.replace(/\/v1\/?$/, '');
+  const body: Record<string, unknown> = { query, count: limit };
+  if (oriQuestion) body.ori_question = oriQuestion.slice(0, 2000);
+
   const res = await fetchWithTimeout(
-    url,
+    `${base}/v1/tools/search`,
     {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125 Safari/537.36',
-        'Accept-Language': 'zh-CN,zh;q=0.9',
-      },
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.deepseekApiKey}` },
+      body: JSON.stringify(body),
     },
     signal,
-    PAGE_FETCH_TIMEOUT_MS,
   );
-  if (!res.ok) return '';
-  const contentType = res.headers.get('content-type') ?? '';
-  if (contentType && !/text\/html|application\/xhtml|text\/plain/i.test(contentType)) return '';
-  const buf = await res.arrayBuffer();
-  if (buf.byteLength > 2_000_000) return '';
-  let html: string;
-  try {
-    html = new TextDecoder(detectCharset(buf, contentType)).decode(buf);
-  } catch {
-    html = new TextDecoder().decode(buf);
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`DeepSeek 搜索失败 (${res.status}): ${detail.slice(0, 120)}`);
   }
-  const plain = decodeEntities(
-    html
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-      .replace(/<!--[\s\S]*?-->/g, ' ')
-      .replace(/<[^>]+>/g, ' '),
-  )
-    .replace(/\s+/g, ' ')
-    .trim();
-  return plain.slice(0, PAGE_TEXT_LIMIT);
-}
-
-async function enrichWithPages(results: SearchResult[], signal?: AbortSignal): Promise<SearchResult[]> {
-  if (PAGE_FETCH_COUNT <= 0) return results;
-  return Promise.all(
-    results.map(async (r, i) => {
-      if (i >= PAGE_FETCH_COUNT) return r;
-      try {
-        const page = await fetchPageText(r.url, signal);
-        if (!page) return r;
-        return { ...r, snippet: `${r.snippet}\n   正文摘录：${page}`.slice(0, 1600) };
-      } catch {
-        return r;
-      }
-    }),
-  );
-}
-
-/** 免 Key：Bing 搜索结果 RSS（国内可直连） */
-async function searchBing(query: string, limit: number, signal?: AbortSignal): Promise<SearchResult[]> {
-  const url = `https://www.bing.com/search?format=rss&mkt=zh-CN&count=${Math.min(limit + 2, 10)}&q=${encodeURIComponent(query)}`;
-  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CatAgent/1.0)' } }, signal);
-  if (!res.ok) throw new Error(`Bing 搜索失败 (${res.status})`);
-  const xml = await res.text();
-  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]);
-  return items
+  const data = (await res.json()) as DeepSeekSearchResponse;
+  return (data.results ?? [])
     .slice(0, limit)
-    .map((block) => ({
-      title: stripTags(firstTag(block, 'title')) || '（无标题）',
-      url: firstTag(block, 'link'),
-      snippet: stripTags(firstTag(block, 'description')),
-    }))
+    .map((r) => {
+      const meta = [
+        r.site_name ?? '',
+        r.date ? r.date.slice(0, 10) : '',
+        typeof r.authority === 'number' && r.authority >= 3 ? '权威来源' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      // summary 约 600–800 字，是官方给模型阅读的长摘要；优先用它
+      const text = (r.summary || r.snippet || '').replace(/\s+/g, ' ').trim();
+      return {
+        title: r.title ?? '',
+        url: r.url ?? '',
+        snippet: `${meta ? `（${meta}）` : ''}${text.slice(0, 600)}`,
+      };
+    })
     .filter((r) => r.url);
 }
 
@@ -216,20 +170,27 @@ async function searchSerper(query: string, limit: number, signal?: AbortSignal):
     .filter((r) => r.url);
 }
 
-export async function searchWeb(query: string, limit = 5, signal?: AbortSignal): Promise<SearchResult[]> {
+export async function searchWeb(
+  query: string,
+  limit = 5,
+  signal?: AbortSignal,
+  options?: { oriQuestion?: string },
+): Promise<SearchResult[]> {
   const provider = searchProviderName;
-  if (provider === 'off') throw new Error('联网搜索未启用（SEARCH_PROVIDER=off）');
+  if (provider === 'off') throw new Error('联网搜索未启用（未配置 DEEPSEEK_API_KEY 或 SEARCH_PROVIDER=off）');
   const q = query.trim();
   if (!q) throw new Error('搜索关键词为空');
   const n = Math.max(1, Math.min(8, Math.trunc(limit) || 5));
   switch (provider) {
+    case 'deepseek':
+      return searchDeepSeek(q, n, options?.oriQuestion, signal);
     case 'tavily':
       return searchTavily(q, n, signal);
     case 'bocha':
       return searchBocha(q, n, signal);
     case 'serper':
-      return enrichWithPages(await searchSerper(q, n, signal), signal);
+      return searchSerper(q, n, signal);
     default:
-      return enrichWithPages(await searchBing(q, n, signal), signal);
+      throw new Error('联网搜索未启用');
   }
 }
