@@ -6,9 +6,11 @@ import { streamSSE } from 'hono/streaming';
 import { resumeRun, startRun } from './agent.js';
 import { config, memoryEnabled } from './config.js';
 import { warmupEmbedding } from './embeddings.js';
+import { checkChatLimits } from './limiter.js';
 import { provider } from './llm/index.js';
 import { mapEnabled } from './mcp.js';
 import { deleteMemories, initMemoryStore, listMemories, memoryStoreStatus } from './memory-store.js';
+import { initRedis, redisStatus } from './redis.js';
 import { searchProviderName } from './search.js';
 import { deleteSessions, listSessionMetas } from './session-store.js';
 import type { AgentEvent, ClientToolResult } from './types.js';
@@ -54,6 +56,7 @@ app.get('/health', (c) =>
     search: searchProviderName,
     map: mapEnabled ? 'amap-mcp' : 'off',
     memory: memoryEnabled && memoryStoreStatus().ready ? `pgvector+${config.embeddingModel}` : 'off',
+    redis: redisStatus().ready ? 'on' : 'off',
     time: new Date().toISOString(),
   }),
 );
@@ -101,7 +104,17 @@ app.post('/api/chat', async (c) => {
   }
   const webSearch = input.webSearch !== false;
   // 长期记忆按设备（deviceId）隔离；未传时落到 default
-  const userId = normalizeUserId(input.deviceId);
+  const rawDevice = typeof input.deviceId === 'string' && USER_ID_RE.test(input.deviceId) ? input.deviceId : '';
+  const userId = rawDevice || 'default';
+
+  // Redis 限流 / 配额：按设备（没有合法 deviceId 时退化为按 IP）；Redis 未启用或不可用时放行
+  const ip =
+    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || c.req.header('x-real-ip')?.trim() || 'unknown';
+  const limited = await checkChatLimits(rawDevice ? `dev:${rawDevice}` : `ip:${ip}`);
+  if (!limited.allowed) {
+    if (limited.retryAfterSec) c.header('Retry-After', String(limited.retryAfterSec));
+    return c.json({ error: limited.error ?? '请求过于频繁，请稍后再试' }, 429);
+  }
 
   return sse(c, (emit, signal) => startRun({ sessionId, message, userId, webSearch, emit, signal }));
 });
@@ -190,4 +203,5 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => 
   void initMemoryStore().then((ok) => {
     if (ok) warmupEmbedding();
   });
+  void initRedis();
 });

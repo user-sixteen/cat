@@ -41,6 +41,12 @@ export const config = {
   memoryTopK: Number(process.env.MEMORY_TOP_K ?? 5),
   memoryMinSimilarity: Number(process.env.MEMORY_MIN_SIMILARITY ?? 0.41),
   memoryProfileLimit: Number(process.env.MEMORY_PROFILE_LIMIT ?? 20),
+  // Redis：外部结果缓存 + 限流/配额（REDIS_URL 留空则关闭，功能自动跳过）
+  redisUrl: (process.env.REDIS_URL ?? '').trim(),
+  rateLimitPerMinute: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 20),
+  rateLimitPerDay: Number(process.env.RATE_LIMIT_PER_DAY ?? 300),
+  searchDailyQuota: Number(process.env.SEARCH_DAILY_QUOTA ?? 500),
+  searchCacheTtlSec: Number(process.env.CACHE_SEARCH_TTL_SEC ?? 600),
 };
 
 /** 长期记忆总开关：配置了 DATABASE_URL 才启用，失败时自动降级 */

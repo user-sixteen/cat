@@ -1,3 +1,6 @@
+import { cacheGetJson, cacheSetJson, hashKey } from './cache.js';
+import { config } from './config.js';
+import { consumeSearchQuota } from './limiter.js';
 import { callMapTool, getMapToolDefs, isMapTool, mapEnabled } from './mcp.js';
 import { searchWeb, type SearchResult } from './search.js';
 import { toolDefs as baseToolDefs } from './tools.js';
@@ -62,6 +65,34 @@ const AMAP_T_FLIGHT = 10;
 
 /** 达到这个距离（米）就额外给火车票查询链接，并提示模型补充火车/飞机方案 */
 const LONG_DISTANCE_M = 100_000;
+
+/** 高德 MCP 工具结果缓存 TTL（秒）：地理编码 7 天、天气 30 分钟、地点/周边搜索 1 小时、路线 5 分钟 */
+function mapCacheTtl(name: string): number {
+  switch (name) {
+    case 'maps_geo':
+      return 7 * 86_400;
+    case 'maps_weather':
+      return 30 * 60;
+    case 'maps_text_search':
+    case 'maps_around_search':
+      return 60 * 60;
+    default:
+      return 5 * 60;
+  }
+}
+
+/** 参数键排序后的稳定 JSON，用于缓存 key（避免 {a,b} / {b,a} 命中不同缓存） */
+function stableStringify(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableStringify).join(',')}]`;
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableStringify(o[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
 
 function extractDistanceMeters(text: string): number {
   try {
@@ -164,13 +195,18 @@ async function executeMapTool(name: string, args: Record<string, unknown>): Prom
   const label = MAP_TOOL_LABELS[name] ?? name;
   try {
     const text = await callMapTool(name, args);
+    let geoLocation: string | null = null;
 
     // maps_geo 成功后记住“坐标 → 地名”，路线规划链接里用得上
     if (name === 'maps_geo' && typeof args.address === 'string') {
       try {
         const j = JSON.parse(text) as { results?: Array<{ location?: string }> };
-        const key = coordKey(j.results?.[0]?.location);
-        if (key) geoNameByCoord.set(key, args.address.trim());
+        const loc = j.results?.[0]?.location;
+        if (typeof loc === 'string') {
+          geoLocation = loc;
+          const key = coordKey(loc);
+          if (key) geoNameByCoord.set(key, args.address.trim());
+        }
       } catch {
         // 忽略：只是用于链接上的地名展示
       }
@@ -220,6 +256,7 @@ async function executeMapTool(name: string, args: Record<string, unknown>): Prom
       data: {
         tool: name,
         args,
+        geoLocation: geoLocation ?? undefined,
         navLink: navLink ?? undefined,
         trainLink: trainLink ?? undefined,
         flightLink: flightLink ?? undefined,
@@ -249,7 +286,23 @@ export async function executeServerTool(
   signal?: AbortSignal,
   context?: { userQuestion?: string },
 ): Promise<ServerToolOutcome> {
-  if (isMapTool(name)) return executeMapTool(name, args);
+  if (isMapTool(name)) {
+    const key = `cat:cache:map:v1:${name}:${hashKey(stableStringify(args))}`;
+    const hit = await cacheGetJson<ServerToolOutcome>(key);
+    if (hit) {
+      // maps_geo 命中缓存时补回“坐标 → 地名”，保证后续路线链接仍带 sname/dname
+      if (name === 'maps_geo' && typeof args.address === 'string') {
+        const loc = (hit.data as { geoLocation?: unknown } | undefined)?.geoLocation;
+        const ck = typeof loc === 'string' ? coordKey(loc) : '';
+        if (ck) geoNameByCoord.set(ck, args.address.trim());
+      }
+      console.log(`[cache] hit map ${name}`);
+      return hit;
+    }
+    const outcome = await executeMapTool(name, args);
+    if (outcome.ok) await cacheSetJson(key, outcome, mapCacheTtl(name));
+    return outcome;
+  }
   if (name !== 'web_search') {
     return { ok: false, summary: `未知工具：${name}`, message: `未知工具：${name}` };
   }
@@ -262,8 +315,27 @@ export async function executeServerTool(
   }
 
   try {
-    // 原样传 query（DeepSeek Search API 支持自然语言），并把用户原始问题作为 ori_question 帮助理解搜索意图
-    const results = await searchWeb(query, count, signal, { oriQuestion: context?.userQuestion });
+    const queryKey = query.trim().replace(/\s+/g, ' ').toLowerCase();
+    const cacheKey = `cat:cache:search:v1:${hashKey(`${queryKey}|${count}`)}`;
+    let results: SearchResult[];
+    const cached = await cacheGetJson<SearchResult[]>(cacheKey);
+    if (cached) {
+      console.log(`[cache] hit search：${query.slice(0, 40)}`);
+      results = cached;
+    } else {
+      // 配额只在真实发起搜索时消耗，缓存命中不消耗
+      const quota = await consumeSearchQuota();
+      if (!quota.allowed) {
+        return {
+          ok: false,
+          summary: '联网搜索配额已用完',
+          message: `${quota.error ?? '今日联网搜索配额已用完'} 请如实告诉用户现在无法联网搜索，不要编造实时信息。`,
+        };
+      }
+      // 原样传 query（DeepSeek Search API 支持自然语言），并把用户原始问题作为 ori_question 帮助理解搜索意图
+      results = await searchWeb(query, count, signal, { oriQuestion: context?.userQuestion });
+      if (results.length > 0) await cacheSetJson(cacheKey, results, config.searchCacheTtlSec);
+    }
     if (results.length === 0) {
       const msg = `搜索「${query}」没有找到结果。`;
       return { ok: true, summary: msg, message: msg, data: { query, results: [] } };

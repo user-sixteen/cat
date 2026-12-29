@@ -107,11 +107,20 @@ export async function streamChat(opts: {
     }),
     signal: opts.signal,
   });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`请求失败 (${res.status}) ${detail.slice(0, 120)}`);
-  }
+  if (!res.ok) throw await toHttpError(res, '请求失败');
   await readSSE(res, opts.onEvent);
+}
+
+/** 把服务端错误（如 429 限流/配额 JSON `{error}`）转成可直接展示给用户的 Error */
+async function toHttpError(res: Response, label: string): Promise<Error> {
+  const detail = await res.text().catch(() => '');
+  try {
+    const j = JSON.parse(detail) as { error?: unknown };
+    if (typeof j.error === 'string' && j.error.trim()) return new Error(j.error.trim());
+  } catch {
+    // 非 JSON 错误体
+  }
+  return new Error(`${label} (${res.status}) ${detail.slice(0, 120)}`);
 }
 
 /** 手机端执行完工具后，把结果回传给服务端，继续本轮 Agent 循环 */
@@ -127,10 +136,7 @@ export async function resumeChat(opts: {
     body: JSON.stringify({ runId: opts.runId, results: opts.results }),
     signal: opts.signal,
   });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`请求失败 (${res.status}) ${detail.slice(0, 120)}`);
-  }
+  if (!res.ok) throw await toHttpError(res, '请求失败');
   await readSSE(res, opts.onEvent);
 }
 

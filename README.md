@@ -8,6 +8,7 @@
 - **参考来源折叠块**：回答末尾的“参考来源 / 参考资料 / 资料来源 / 信息来源”段落会自动抽出来渲染成默认收起的折叠块（标题「参考来源 · N 条」+ 右侧「展开 ▼」），点一下展开来源列表（可点链接）并变为「收起 ▲」，再点收回；旧对话记录里的来源段也会自动折叠
 - **联网搜索开关**：输入框下方有「🌐 联网搜索（开启）/（关闭）」胶囊按钮（默认开启、蓝色高亮；点击关闭后变灰显示“🌐 联网搜索（关闭）”，再点恢复“🌐 联网搜索（开启）”）。**开启时本轮强制搜索**（不分场景）：提示词要求“无论问什么都先调用 web_search 至少一次”，同时服务端在第一步用 `tool_choice: {"type":"function","function":{"name":"web_search"}}` 强制模型先调 `web_search`（若上游不支持对象形式的 tool_choice 会自动退回 `auto` 重试一次），之后恢复正常循环。关闭时本轮 `/api/chat` 带 `webSearch: false`，服务端不下发 `web_search` 工具、提示词注明“联网搜索已关闭”，模型会如实告知并提示用户打开按钮
 - **长期记忆（PostgreSQL + pgvector + 本地 Qwen3-Embedding）**：每轮回答结束后异步让 DeepSeek 抽取用户稳定信息（事实/偏好/事件/待办）写入 pgvector（`halfvec(1024)` + HNSW）；下一轮把 importance≥4 的结构化 profile 常驻注入 system prompt，其余用本地 Ollama **qwen3-embedding:0.6b** 按用户问题语义召回（余弦相似度 ≥0.41，top 5）按需注入；用户更新（搬家/改偏好）由模型标记 `replaces` 覆盖旧记忆；按客户端 `deviceId` 隔离，输入框下方「🧠 长期记忆」可查看/删除/清空；未配置 `DATABASE_URL` 或数据库/embedding 不可用时自动降级（不影响聊天）
+- **Redis：外部结果缓存 + 限流/配额**：服务端接入 Redis（`REDIS_URL`，留空则关闭并自动跳过）。**外部结果缓存**：`web_search` 结果按「规范化 query + count」缓存（默认 600s，命中不消耗搜索配额）；高德 MCP 工具结果按「工具名 + 排序后的参数」缓存（地理编码 7 天、天气 30 分钟、地点/周边搜索 1 小时、路线 5 分钟）。**限流/配额**：`/api/chat` 按设备 `deviceId` 固定窗口限流（默认 20 次/分钟、300 次/天，超限返回 HTTP 429 + `Retry-After` + 中文错误，App 气泡直接显示），全局每日联网搜索配额默认 500 次（只在真实发起搜索时计数）；Redis 未配置/不可用时全部 **fail-open**，聊天不受影响
 - **高德地图 MCP**：在 `server/.env` 填 `AMAP_MCP_KEY`（高德开放平台「Web服务」类型 Key）后，服务端用官方 MCP SDK 连接 `https://mcp.amap.com/mcp`，把地址解析、地点/周边搜索、驾车/公交/步行路线、天气、导航链接 8 个工具暴露给模型；问路时模型会自己先 `maps_geo` 转坐标再 `maps_direction_*` 规划路线
 - Agent 循环是“可挂起”的两段式：服务端发现手机端工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 把结果回传，服务端继续流式回答；服务端工具（`web_search`）在循环里当场执行并把结果回填给模型
 - 没配 `DEEPSEEK_API_KEY` 时自动进入**离线 mock 模式**，不花钱也能把整条链路跑通
@@ -22,7 +23,7 @@
 │   ├── app.json             # 含 expo-calendar 插件与 iOS 日历权限文案
 │   ├── .env.example
 │   └── src/
-│       ├── api.ts           # fetch + SSE 解析 + /api/chat、/api/chat/resume、/api/sessions、/api/memory
+│       ├── api.ts           # fetch + SSE 解析 + /api/chat、/api/chat/resume、/api/sessions、/api/memory；429 JSON error 直接展示
 │       ├── chat-store.ts    # 本地多会话存储（AsyncStorage：conversations + activeId，旧单会话数据自动迁移）
 │       ├── device.ts        # 设备标识 deviceId（AsyncStorage），长期记忆按它隔离用户
 │       ├── calendar.ts      # expo-calendar 读写系统日历 + 手机端工具执行器
@@ -41,6 +42,9 @@
 │   │   ├── memory.ts        # 长期记忆：异步抽取 / 冲突覆盖（replaces）/ 注入构造（profile + 语义召回）
 │   │   ├── memory-store.ts  # PostgreSQL + pgvector：memories 表（halfvec(1024) + HNSW，维度随 EMBEDDING_DIM 自动迁移）增删查、去重合并
 │   │   ├── embeddings.ts    # 本地 Ollama qwen3-embedding:0.6b（查询侧 Instruct 前缀、文档侧无指令、超时降级）
+│   │   ├── redis.ts         # Redis 连接（ioredis；未配置/断线时自动跳过，fail-open）
+│   │   ├── cache.ts         # 外部结果缓存读写（JSON + TTL）
+│   │   ├── limiter.ts       # 对话限流（每设备每分钟/每天）+ 全局每日搜索配额
 │   │   ├── mcp.ts           # 高德地图 MCP 客户端（@modelcontextprotocol/sdk）
 │   │   ├── search.ts        # 搜索提供方：deepseek（官方 Search API，默认）/ tavily / bocha / serper
 │   │   ├── time.ts          # 北京时间处理
@@ -52,7 +56,7 @@
 │   ├── .dockerignore
 │   └── .env.example
 ├── deploy/Caddyfile         # HTTPS 反代（可选）
-├── docker-compose.yml       # api + pgvector + ollama + 可选 caddy
+├── docker-compose.yml       # api + pgvector + ollama + redis + 可选 caddy
 └── README.md
 ```
 
@@ -118,8 +122,8 @@ adb -s 127.0.0.1:16384 shell am start -a android.intent.action.VIEW -d "exp://12
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/health` | `{ ok, llm, mock, search, map, memory, time }`；`memory` 为 `pgvector+<embedding模型>` 或 `off` |
-| POST | `/api/chat` | body `{ sessionId?, message, webSearch?, deviceId? }`（`webSearch` 默认 `true`，`false` 时本轮不提供 `web_search` 工具；`deviceId` 用于长期记忆按设备隔离），返回 SSE 流；需要设备执行工具时会以 `tool_pending` 结束本段 |
+| GET | `/health` | `{ ok, llm, mock, search, map, memory, redis, time }`；`memory` 为 `pgvector+<embedding模型>` 或 `off`，`redis` 为 `on`/`off` |
+| POST | `/api/chat` | body `{ sessionId?, message, webSearch?, deviceId? }`（`webSearch` 默认 `true`，`false` 时本轮不提供 `web_search` 工具；`deviceId` 用于长期记忆按设备隔离/限流），返回 SSE 流；需要设备执行工具时会以 `tool_pending` 结束本段；超过限流/配额返回 HTTP 429 `{ error }`（分钟限流带 `Retry-After`） |
 | POST | `/api/chat/resume` | body `{ runId, results: [{ id, ok, summary, message?, data? }] }`，回填手机端工具结果并继续同一轮 SSE |
 | GET | `/api/sessions` | 列出服务端落盘的会话摘要（sessionId、标题、消息数、更新时间） |
 | POST | `/api/sessions/delete` | body `{ ids: string[] }`，批量删除服务端落盘的会话文件 |
@@ -219,6 +223,25 @@ Query: …` 前缀，文档侧不加；写入入库前归一化
 - 按设备隔离：App 首次启动生成 `deviceId` 存 AsyncStorage（`cat.deviceId.v1`），`/api/chat` 随请求带上；服务端 `user_id` 用它，未传则 `default`
 - App 输入框下方「🧠 长期记忆」胶囊：底部面板显示当前设备的记忆（内容 / 类型 / 时间），支持逐条删除与清空全部（系统确认框，硬删除）
 
+Redis 缓存与限流配置（`server/.env`，不配 `REDIS_URL` 则关闭）：
+
+```
+REDIS_URL=redis://127.0.0.1:6379
+RATE_LIMIT_PER_MINUTE=20          # 每设备每分钟 /api/chat 上限（0=不限）
+RATE_LIMIT_PER_DAY=300            # 每设备每天上限（0=不限）
+SEARCH_DAILY_QUOTA=500            # 全局每日联网搜索上限（0=不限，缓存命中不消耗）
+CACHE_SEARCH_TTL_SEC=600          # 搜索结果缓存 TTL（秒）
+```
+
+- Redis 客户端用 `ioredis`（`server/src/redis.ts`）：启动时连接，`enableOfflineQueue:false` + 短超时，断线/未配置时 `getRedis()` 返回 `null`，缓存与限流全部自动跳过（fail-open）；`/health` 的 `redis` 字段反映连接状态
+- 外部结果缓存（`server/src/cache.ts` + `server/src/server-tools.ts`）：
+  - `web_search`：key `cat:cache:search:v1:<sha1(小写化 query|count)>`，TTL `CACHE_SEARCH_TTL_SEC`（默认 600s）；空结果不缓存；命中缓存不消耗搜索配额
+  - 高德 MCP 工具：key `cat:cache:map:v1:<工具名>:<sha1(排序后参数 JSON)>`，只缓存成功结果；TTL：`maps_geo` 7 天、`maps_weather` 30 分钟、`maps_text_search`/`maps_around_search` 1 小时、路线类 5 分钟；`maps_geo` 命中缓存时会用缓存里的 `geoLocation` 回填“坐标→地名”表，后面的路线链接仍能带上 `sname/dname`
+- 限流/配额（`server/src/limiter.ts`）：
+  - 对话限流：key `cat:rl:chat:min:<dev:deviceId|ip:IP>:<分钟时间戳>`（TTL 120s）与 `cat:quota:chat:day:<...>:<YYYY-MM-DD>`（TTL 2 天，按北京时间），`MULTI/INCR/EXPIRE` 原子计数；超限返回 HTTP 429，分钟限流带 `Retry-After` 秒数
+  - 全局搜索配额：key `cat:quota:search:day:<YYYY-MM-DD>`（TTL 2 天），只在真实调用 `searchWeb` 前 `INCR` 判断；超限时 `web_search` 工具返回失败“今日联网搜索次数已达上限”，模型如实告知并改用其他工具
+  - 限流主体：合法 `deviceId` → `dev:<deviceId>`；没有合法 `deviceId` → `ip:<x-forwarded-for 第一个 IP 或 x-real-ip>`
+
 手机端（`mobile/src/calendar.ts`）的日历策略：
 
 - 权限：`requestCalendarPermissionsAsync`，拒绝则工具返回失败原因，由模型向用户解释
@@ -250,6 +273,8 @@ ssh root@<服务器IP>
 cd ~/cat/server && cp .env.example .env && vim .env   # 填入 DEEPSEEK_API_KEY
 ```
 
+> **Redis（可选）**：`docker-compose.yml` 已内置 `redis` 服务（`redis:7-alpine`，AOF，只在内网），api 默认连 `redis://redis:6379`；不配 `REDIS_URL` 或 Redis 不可用时缓存/限流自动跳过。
+>
 > **长期记忆（可选）**：`docker-compose.yml` 已内置 `pgvector` 与 `ollama` 服务，api 容器默认连接 `postgres://cat:cat_local_dev@pgvector:5432/cat` 与 `http://ollama:11434`；首次启动后需拉 embedding 模型：`docker compose exec ollama ollama pull qwen3-embedding:0.6b`（约 639MB，CPU 可跑）。如需更强语义可设 `EMBEDDING_MODEL=qwen3-embedding:4b`、`EMBEDDING_DIM=2560`（启动时自动迁移向量列）；也可暂不配 `DATABASE_URL` 关闭长期记忆。
 
 ### 方式一：无域名，IP + HTTP 直连（最快）
@@ -297,8 +322,8 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 
 - `server/.env` 绝对不要提交进 git；在 DeepSeek 控制台设额度上限、阿里云费用中心设预算告警；
 - **`server/.env` 的 `KEY=VALUE` 不要带首尾空格或引号**：本地 Node 解析会 trim，但 Docker `--env-file` 按原样注入，带空格会导致容器里 DeepSeek 401 / 高德 Key 失效（本次部署检查已遇到并修正本地 `.env`）；
-- compose 的 `api.environment` 会覆盖 `server/.env` 里的 `DATA_DIR` / `DATABASE_URL` / `EMBEDDING_*`：容器内固定 `DATA_DIR=/data` 并连 compose 的 `pgvector` 与 `ollama`；首次部署后执行 `docker compose exec ollama ollama pull qwen3-embedding:0.6b`（模型未拉取时事实照常入库但无向量，语义召回自动降级）；
-- 当前是 demo 配置：无鉴权、无速率限制、CORS 全开、挂起的待执行轮次存内存（重启会丢，后续可用 Redis）——公网长期使用前需要补上；
+- compose 的 `api.environment` 会覆盖 `server/.env` 里的 `DATA_DIR` / `DATABASE_URL` / `EMBEDDING_*` / `REDIS_URL`：容器内固定 `DATA_DIR=/data` 并连 compose 的 `pgvector` 与 `ollama`；首次部署后执行 `docker compose exec ollama ollama pull qwen3-embedding:0.6b`（模型未拉取时事实照常入库但无向量，语义召回自动降级）；
+- 当前是 demo 配置：无鉴权、限流仅按 `deviceId`（可被改 deviceId 绕过）、CORS 全开、挂起的待执行轮次存内存（重启会丢，后续可用 Redis）——公网长期使用前需要补上；
 - 默认的 `qwen3-embedding:0.6b`（639MB、1024 维）2C2G CPU 机器也能跑；如需换 `qwen3-embedding:4b`（2.5GB、2560 维）建议 4C8G 或带 GPU，冷加载明显更慢；
 - 国内服务器直连 `https://api.deepseek.com` 即可，无需代理。
 
@@ -332,12 +357,21 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - 阈值校准（0.6b 实测）：相关查询余弦相似度 0.42~0.58（宠物→猫 0.579 / 饮食忌口→不吃辣 0.423 / 住哪→深圳 0.579 / 名字→小张 0.577），不相关最高约 0.39（今天天气→深圳 0.390），据此把 `MEMORY_MIN_SIMILARITY` 从 0.5 调到 0.41；
   - 冲突更新（4b 时代验证，逻辑未变）：说“我上个月搬到上海了” → 模型输出 `replaces` 覆盖旧条目，记忆总数保持 4 条；`POST /api/memory/delete` 删除 1 条 / 清空全部后新会话不再记起；
   - MuMu 界面：输入框下方「🧠 长期记忆」胶囊 → 底部面板显示记忆（内容、类型、时间），点右侧「删除」弹系统确认框，确认后面板与数据库同步；底部红色「清空全部（N）」可用；空列表提示“还没有长期记忆…”；
+- **Redis 外部结果缓存 + 限流/配额（已实际验证，本机 Redis 5.0.14 @ 127.0.0.1:6379）**：
+  - 连接：启动日志 `[redis] 已连接 redis://127.0.0.1:6379（外部结果缓存 + 限流/配额）`，`/health` 返回 `"redis":"on"`；
+  - 搜索结果缓存：同一问题“深圳今天天气怎么样”（联网搜索开启）跑两次 → 第一次 3767ms（真实 `web_search` + `maps_weather`），第二个新会话 2137ms，服务端日志出现 `[cache] hit search：深圳天气`、`[cache] hit map maps_weather`；Redis 生成 `cat:cache:search:v1:<sha1>`（TTL 600s）与 `cat:cache:map:v1:maps_weather:<sha1>`（TTL 1800s）；
+  - 地图缓存：`maps_geo` 结果缓存（TTL 7 天）命中时回填“坐标→地名”，实测缓存命中后新进程生成的驾车链接仍带 `sname=深圳北站`；`maps_direction_driving` 第二次直接命中缓存（0ms）；
+  - 分钟限流：临时 `RATE_LIMIT_PER_MINUTE=2`，同一 deviceId 连续 3 次 `/api/chat` → 第 3 次返回 HTTP 429、`Retry-After: 5`、`{"error":"请求太频繁了：每分钟最多 2 次，请 5 秒后再试。"}`；
+  - 每日配额：临时 `RATE_LIMIT_PER_MINUTE=0 RATE_LIMIT_PER_DAY=2` → 第 3 次 429 `{"error":"今天的对话次数已达上限（2 次），明天再来吧。"}`；
+  - 搜索配额：临时 `SEARCH_DAILY_QUOTA=1`，连续问“上海今天天气怎么样”“北京今天天气怎么样” → 第 1 次 `web_search` 成功；第 2 次 `web_search` 工具结果为 `ok=false：联网搜索配额已用完`，模型如实说明并改用 `maps_weather` 回答；Redis `cat:quota:search:day:2026-12-29`=2；
+  - fail-open：把 `REDIS_URL` 指向不可达端口启动临时实例 → `/health` 为 `"redis":"off"`，连续两次请求（限流设为 1/min）都正常回复、不触发 429；
+  - 测试用的缓存/计数键与测试会话、测试记忆均已清理；
 - **每日一句（已实际验证）**：MuMu 打开空会话（欢迎页）显示浅蓝底卡片「今天是12月29日，星期二，愿我们有美好的一天：心里有光，眼里有景，忙有所值，闲有所趣，所求皆如愿，所行皆坦途。」，日期/星期按本机日期生成，4 个建议按钮与输入框都完整可见；
 - **参考来源折叠块（已实际验证）**：MuMu 里“黎曼猜想”回答末尾自动显示收起的「参考来源 · 5 条  展开 ▼」，点一下展开显示 5 条来源（含可点链接）且按钮变「收起 ▲」，再点收回（截图字节数恢复一致）；
 - **会话持久化（已实际验证）**：服务端发一条消息后 `server/data/sessions/<sessionId>.json` 生成（含 user/assistant 消息与 `at` 时间戳）；**重启后端**后同一 sessionId 追问“我最喜欢的城市是哪里？”仍能答出上一轮说过的“杭州”，文件累计 4 条消息；客户端在 MuMu 上发“今天有什么安排”后 **force-stop Expo Go 再重开**，对话（含工具卡片与回答）从本地恢复；客户端用的 sessionId 与服务端落盘文件一致；
 - **对话记录管理（已实际验证）**：对话页顶部有「对话记录（N）」和「＋ 新对话」按钮。点「＋ 新对话」新建空会话（`对话记录（2）`）；点「对话记录」弹出底部面板：每条对话左侧为勾选框（点方框勾选）、中间是标题与时间/消息数、右侧是操作按钮：当前会话显示浅蓝「当前」标签，其余会话显示蓝色描边「切换」按钮（点击即切到该会话并关闭面板），右上角「全选/取消全选」，勾选后底部红色「删除所选（1）」可点，弹出系统确认框「删除对话」→ 确认后列表只剩 1 条、当前会话变为剩余对话，并调用 `/api/sessions/delete` 把服务端对应 `sess_*.json` 也删掉（实测旧会话文件已消失，新会话文件保留）；旧版单会话 AsyncStorage 数据自动迁移为一条对话记录；
 - **服务器部署检查（已实际验证）**：`npm run build` 通过；`docker build ./server` 成功（277MB，node:22-alpine）；用真实 `server/.env` 启动容器后 `/health` 返回 `deepseek:deepseek-chat / search deepseek / map amap-mcp / memory pgvector+<embedding模型>`（当时为 `qwen3-embedding:4b`，现已切到 `0.6b`），真实 `/api/chat` 正常回复，记忆抽取入库、`/api/memory` 与容器内 healthcheck（`wget`）均正常；`docker compose config -q` 通过。容器内访问不到宿主机 127.0.0.1 的 Ollama 时，事实仍入库（无向量）并自动跳过语义召回，聊天不受影响。检查中发现并修复：`server/.env` 的 `DEEPSEEK_API_KEY`、`AMAP_MCP_KEY` 值带首尾空白，导致 Docker `--env-file` 注入后 DeepSeek 返回 401（本地 Node 解析会 trim 所以之前未暴露），已规范化本地 `.env`；
-- **未验证项**：① Docker Compose 整套一键启动（pgvector+ollama+api）与阿里云实机部署、Caddy HTTPS（本机已单独验证镜像构建、容器运行、pgvector 互联与真实聊天；compose 仅校验了 `config`）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（DeepSeek Search API）与模型已有知识，航班实时票价不保证能查到，回答会如实说明，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面。
+- **未验证项**：① Docker Compose 整套一键启动（pgvector+ollama+redis+api）与阿里云实机部署、Caddy HTTPS（Redis 缓存/限流已用本机 Redis 实测，compose 里的 redis 服务仅校验了 `config`）（本机已单独验证镜像构建、容器运行、pgvector 互联与真实聊天；compose 仅校验了 `config`）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（DeepSeek Search API）与模型已有知识，航班实时票价不保证能查到，回答会如实说明，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面。
 
 ## 已知限制（Demo 范围）
 
@@ -353,6 +387,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - 提醒实现为“系统日历事件 + 到点提醒（alarm）”，依赖系统日历/时钟的通知权限
 - 第三方日历 App 是否显示 Cat 日历里的日程取决于其自身同步机制（例如 Fossify Calendar 使用自己的本地同步库，不实时读 CalendarProvider）
 - 长期记忆的边界：按 `deviceId` 隔离（App 重装/清空数据后视为新用户），无鉴权——知道 `deviceId` 即可读写对应记忆；只抽取稳定事实/偏好/事件/待办（每轮最多 5 条），未做全量会话摘要（`summary` 字段仍预留）；冲突更新依赖模型输出 `replaces` + 0.92 相似度合并；embedding 查询侧超时 3.5s（冷启动未预热时本轮跳过语义召回，仍注入 profile）；向量列用 `halfvec`（HNSW 对 `vector` 最多 2000 维）；切换 `EMBEDDING_MODEL`/`EMBEDDING_DIM` 时启动会自动迁移 `embedding` 列（保留文字记忆、旧向量清空，旧记忆在重新写入前没有向量、只能靠 profile 注入）
+- Redis 限流/配额：按 `deviceId` 计数（无鉴权，客户端换 `deviceId` 可绕过；无合法 `deviceId` 时按 IP）；Redis 不可用时 fail-open 放行；外部结果缓存为演示级——搜索缓存按「查询+条数」不区分搜索提供方，时效性强的数据最多滞后一个 TTL（搜索 10 分钟、天气 30 分钟、路线 5 分钟）；Embedding/记忆相关的 Redis 扩展（如待执行轮次持久化）尚未接入
 - 语音输入、分享入口、小组件等未实现
 
 ## 后续可加（按优先级）

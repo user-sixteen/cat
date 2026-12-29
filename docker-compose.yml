@@ -14,6 +14,8 @@ services:
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://ollama:11434}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embedding:0.6b}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+      # Redis：外部结果缓存 + 限流/配额
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
     volumes:
       - cat-data:/data
     ports:
@@ -47,6 +49,19 @@ services:
     volumes:
       - cat-ollama-data:/root/.ollama
 
+  # 外部结果缓存 + 限流/配额（Redis 只在内网；缓存/计数丢失影响很小，AOF 可选）
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - cat-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   # 有域名后启用：DOMAIN=api.example.com docker compose --profile caddy up -d --build
   caddy:
     image: caddy:2-alpine
@@ -68,5 +83,6 @@ volumes:
   cat-data:
   cat-pg-data:
   cat-ollama-data:
+  cat-redis-data:
   caddy-data:
   caddy-config:
