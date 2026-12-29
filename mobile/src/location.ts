@@ -53,6 +53,7 @@ export async function getCurrentLocation(): Promise<DeviceLocation> {
   }
 
   let position: Location.LocationObject | null = null;
+  let firstError: unknown = null;
   try {
     position = await Promise.race([
       Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
@@ -60,15 +61,25 @@ export async function getCurrentLocation(): Promise<DeviceLocation> {
         setTimeout(() => resolve(null), LOCATION_TIMEOUT_MS);
       }),
     ]);
-  } catch {
+  } catch (err) {
+    firstError = err;
     position = null;
   }
 
   // 模拟器 / 无 GPS 信号时拿不到新的定位，退回最近一次已知位置
   if (!position) {
-    position = await Location.getLastKnownPositionAsync({ maxAge: 30 * 60 * 1000 }).catch(() => null);
+    try {
+      position = await Location.getLastKnownPositionAsync({ maxAge: 30 * 60 * 1000 });
+    } catch (err) {
+      if (!firstError) firstError = err;
+      position = null;
+    }
   }
   if (!position) {
+    const raw = firstError instanceof Error ? firstError.message : '';
+    if (/google play|play services|not available|unavailable|gms/i.test(raw)) {
+      throw new Error('当前设备缺少 Google Play 服务，无法获取定位（无 GMS 的模拟器常见），请换真机试试');
+    }
     throw new Error('获取定位失败，请确认系统定位已开启');
   }
 
