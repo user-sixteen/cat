@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Linking,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -12,29 +13,18 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { resumeChat, streamChat, type ClientToolResult, type ServerEvent, type ToolCallInfo } from '../api';
+import { deleteServerSessions, resumeChat, streamChat, type ClientToolResult, type ServerEvent, type ToolCallInfo } from '../api';
 import { executeDeviceTool } from '../calendar';
+import {
+  loadConversations,
+  makeConversation,
+  saveConversations,
+  titleFromItems,
+  type ChatItem,
+  type Conversation,
+  type ToolStep,
+} from '../chat-store';
 import { colors } from '../theme';
-
-interface ToolStep {
-  id: string;
-  name: string;
-  args?: Record<string, unknown>;
-  ok?: boolean;
-  summary?: string;
-}
-
-interface ChatItem {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-  tools: ToolStep[];
-  status: 'streaming' | 'done' | 'error';
-  error?: string;
-  latencyMs?: number;
-  steps?: number;
-  llm?: string;
-}
 
 const TOOL_LABELS: Record<string, string> = {
   create_reminder: '创建提醒',
@@ -55,12 +45,14 @@ const TOOL_LABELS: Record<string, string> = {
 
 const SUGGESTIONS = ['今天有什么安排', '明天下午三点和张总开会', '今天深圳天气怎么样', '去宝安机场怎么走'];
 
-const CHAT_SESSION_KEY = 'cat.chat.sessionId.v1';
-const CHAT_ITEMS_KEY = 'cat.chat.items.v1';
-
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}_${Date.now()}_${seq++}`;
-const newSessionId = () => `sess_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+
+function formatConvTime(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 /**
  * 轻量 Markdown 渲染：模型偶尔仍会输出 **加粗**、[标题](链接)、# 标题，
@@ -124,87 +116,141 @@ function renderInline(text: string): ReactNode[] {
 }
 
 export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => void }) {
-  const [items, setItems] = useState<ChatItem[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeId, setActiveId] = useState('');
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [webSearchOn, setWebSearchOn] = useState(true);
   const [hydrated, setHydrated] = useState(false);
-  const sessionIdRef = useRef('');
+  const [historyVisible, setHistoryVisible] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const activeIdRef = useRef('');
   const listRef = useRef<FlatList<ChatItem>>(null);
+  /** 用户当前是否在列表底部附近：只有接近底部时才自动滚到底，避免阅读/展开工具卡片时被拽走 */
+  const nearBottomRef = useRef(true);
 
-  // 启动时从本地恢复 sessionId 和上次的聊天记录（重开 App 对话还在，服务端也能接上历史）
+  const activeConversation = conversations.find((c) => c.id === activeId);
+  const items = activeConversation?.items ?? [];
+
+  // 启动时从本地恢复全部对话记录和当前会话
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      try {
-        const [savedSession, savedItems] = await Promise.all([
-          AsyncStorage.getItem(CHAT_SESSION_KEY),
-          AsyncStorage.getItem(CHAT_ITEMS_KEY),
-        ]);
-        let sid = savedSession;
-        if (!sid) {
-          sid = newSessionId();
-          await AsyncStorage.setItem(CHAT_SESSION_KEY, sid);
-        }
-        if (cancelled) return;
-        sessionIdRef.current = sid;
-        if (savedItems) {
-          const parsed = JSON.parse(savedItems) as ChatItem[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            // 上次没跑完就退出 App 的回复，标记为中断
-            const restored = parsed.map((it) =>
-              it.role === 'assistant' && it.status === 'streaming'
-                ? { ...it, status: 'error' as const, error: '上次回复被中断了' }
-                : it,
-            );
-            setItems(restored);
-          }
-        }
-      } catch {
-        // 本地存储不可用时退回纯内存状态
-      } finally {
-        if (!cancelled) setHydrated(true);
-      }
+      const loaded = await loadConversations();
+      if (cancelled) return;
+      activeIdRef.current = loaded.activeId;
+      setConversations(loaded.conversations);
+      setActiveId(loaded.activeId);
+      setHydrated(true);
     })();
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // 聊天记录变化时防抖写入本地（流式输出时不会每个字都写盘）
+  // 对话记录变化时防抖写入本地（流式输出时不会每个字都写盘）
   useEffect(() => {
     if (!hydrated) return;
     const timer = setTimeout(() => {
-      void AsyncStorage.setItem(CHAT_ITEMS_KEY, JSON.stringify(items));
+      void saveConversations(conversations, activeId);
     }, 300);
     return () => clearTimeout(timer);
-  }, [items, hydrated]);
-  /** 用户当前是否在列表底部附近：只有接近底部时才自动滚到底，避免阅读/展开工具卡片时被拽走 */
-  const nearBottomRef = useRef(true);
+  }, [conversations, activeId, hydrated]);
 
   const scrollToEnd = useCallback((force = false) => {
     if (!force && !nearBottomRef.current) return;
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
   }, []);
 
-  const patchAssistant = useCallback((assistantId: string, patch: (item: ChatItem) => ChatItem) => {
-    setItems((prev) => prev.map((it) => (it.id === assistantId ? patch(it) : it)));
+  /** 更新某个对话的消息列表并刷新标题/更新时间 */
+  const updateConversation = useCallback((convId: string, updater: (prev: ChatItem[]) => ChatItem[]) => {
+    setConversations((convs) =>
+      convs.map((c) => {
+        if (c.id !== convId) return c;
+        const next = updater(c.items);
+        return { ...c, items: next, title: titleFromItems(next), updatedAt: Date.now() };
+      }),
+    );
   }, []);
+
+  const startNewConversation = useCallback(() => {
+    const conv = makeConversation();
+    activeIdRef.current = conv.id;
+    setConversations((prev) => [conv, ...prev]);
+    setActiveId(conv.id);
+    setHistoryVisible(false);
+    setSelectedIds(new Set());
+    nearBottomRef.current = true;
+  }, []);
+
+  const openConversation = useCallback((id: string) => {
+    activeIdRef.current = id;
+    setActiveId(id);
+    setHistoryVisible(false);
+    setSelectedIds(new Set());
+    nearBottomRef.current = true;
+  }, []);
+
+  const toggleSelect = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const toggleSelectAll = useCallback(() => {
+    setSelectedIds((prev) =>
+      prev.size === conversations.length ? new Set() : new Set(conversations.map((c) => c.id)),
+    );
+  }, [conversations]);
+
+  const deleteSelected = useCallback(() => {
+    const ids = [...selectedIds];
+    if (ids.length === 0) return;
+    Alert.alert('删除对话', `确定删除选中的 ${ids.length} 条对话记录吗？删除后不可恢复。`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '删除',
+        style: 'destructive',
+        onPress: () => {
+          const idSet = new Set(ids);
+          let remaining = conversations.filter((c) => !idSet.has(c.id));
+          let nextActive = activeIdRef.current;
+          if (remaining.length === 0) {
+            const fresh = makeConversation();
+            remaining = [fresh];
+            nextActive = fresh.id;
+          } else if (idSet.has(nextActive)) {
+            nextActive = remaining[0].id;
+          }
+          activeIdRef.current = nextActive;
+          setConversations(remaining);
+          setActiveId(nextActive);
+          setSelectedIds(new Set());
+          void deleteServerSessions(ids).catch(() => {
+            // 服务端删除失败（离线等）不影响本地删除
+          });
+        },
+      },
+    ]);
+  }, [selectedIds, conversations]);
 
   const send = useCallback(
     async (raw?: string) => {
       const message = (raw ?? input).trim();
       if (!message || sending) return;
+      const convId = activeIdRef.current;
+      if (!convId) return;
       setInput('');
       setSending(true);
 
-      if (!sessionIdRef.current) {
-        sessionIdRef.current = newSessionId();
-        void AsyncStorage.setItem(CHAT_SESSION_KEY, sessionIdRef.current);
-      }
-
       const assistantId = nextId('a');
-      setItems((prev) => [
+      const patchAssistant = (targetId: string, patch: (item: ChatItem) => ChatItem) => {
+        updateConversation(convId, (prev) => prev.map((it) => (it.id === targetId ? patch(it) : it)));
+      };
+      updateConversation(convId, (prev) => [
         ...prev,
         { id: nextId('u'), role: 'user', text: message, tools: [], status: 'done' },
         { id: assistantId, role: 'assistant', text: '', tools: [], status: 'streaming' },
@@ -258,7 +304,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
       };
 
       try {
-        await streamChat({ sessionId: sessionIdRef.current, message, webSearch: webSearchOn, onEvent });
+        await streamChat({ sessionId: convId, message, webSearch: webSearchOn, onEvent });
 
         // 工具在手机端执行（读写系统日历）；执行完把结果回传，让服务端继续本轮 Agent 循环
         let guard = 0;
@@ -299,7 +345,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
         scrollToEnd();
       }
     },
-    [input, sending, webSearchOn, patchAssistant, scrollToEnd, onScheduleChanged],
+    [input, sending, webSearchOn, updateConversation, scrollToEnd, onScheduleChanged],
   );
 
   return (
@@ -308,6 +354,23 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 96 : 0}
     >
+      <View style={styles.chatToolbar}>
+        <Pressable
+          style={({ pressed }) => [styles.toolbarBtn, pressed && styles.pressed]}
+          onPress={() => {
+            setSelectedIds(new Set());
+            setHistoryVisible(true);
+          }}
+        >
+          <Text style={styles.toolbarBtnText}>对话记录（{conversations.length}）</Text>
+        </Pressable>
+        <Pressable
+          style={({ pressed }) => [styles.toolbarBtn, pressed && styles.pressed]}
+          onPress={startNewConversation}
+        >
+          <Text style={styles.toolbarBtnText}>＋ 新对话</Text>
+        </Pressable>
+      </View>
       <FlatList
         ref={listRef}
         data={items}
@@ -372,6 +435,75 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
           </Pressable>
         </View>
       </View>
+
+      <Modal
+        visible={historyVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setHistoryVisible(false)}
+      >
+        <View style={styles.modalMask}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>对话记录</Text>
+              <Pressable onPress={() => setHistoryVisible(false)} hitSlop={8}>
+                <Text style={styles.modalClose}>关闭</Text>
+              </Pressable>
+            </View>
+            <View style={styles.modalToolbar}>
+              <Pressable onPress={toggleSelectAll} hitSlop={8}>
+                <Text style={styles.modalAction}>
+                  {selectedIds.size === conversations.length ? '取消全选' : '全选'}
+                </Text>
+              </Pressable>
+              <Text style={styles.modalHint}>点左侧方框勾选，点标题切换</Text>
+            </View>
+            <FlatList
+              data={conversations}
+              keyExtractor={(c) => c.id}
+              style={styles.modalList}
+              ListEmptyComponent={<Text style={styles.modalEmpty}>还没有对话记录</Text>}
+              renderItem={({ item }) => {
+                const checked = selectedIds.has(item.id);
+                const isActive = item.id === activeId;
+                return (
+                  <View style={styles.convRow}>
+                    <Pressable style={styles.convCheckHit} onPress={() => toggleSelect(item.id)} hitSlop={6}>
+                      <View style={[styles.checkbox, checked && styles.checkboxOn]}>
+                        {checked && <Text style={styles.checkboxTick}>✓</Text>}
+                      </View>
+                    </Pressable>
+                    <Pressable style={styles.convBody} onPress={() => openConversation(item.id)}>
+                      <Text style={styles.convTitle} numberOfLines={1}>
+                        {item.title || '新对话'}
+                        {isActive ? '（当前）' : ''}
+                      </Text>
+                      <Text style={styles.convSub}>
+                        {formatConvTime(item.updatedAt)} · {item.items.length} 条消息
+                      </Text>
+                    </Pressable>
+                  </View>
+                );
+              }}
+            />
+            <View style={styles.modalFooter}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.deleteSelectedBtn,
+                  selectedIds.size === 0 && styles.deleteSelectedDisabled,
+                  pressed && styles.pressed,
+                ]}
+                disabled={selectedIds.size === 0}
+                onPress={deleteSelected}
+              >
+                <Text style={styles.deleteSelectedText}>
+                  删除所选{selectedIds.size > 0 ? `（${selectedIds.size}）` : ''}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -636,6 +768,83 @@ const styles = StyleSheet.create({
   },
   inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   toggleRow: { flexDirection: 'row', alignItems: 'center' },
+
+  chatToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    gap: 8,
+  },
+  toolbarBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  toolbarBtnText: { fontSize: 12, fontWeight: '600', color: colors.text },
+
+  modalMask: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
+  modalSheet: {
+    backgroundColor: colors.card,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    paddingTop: 14,
+    paddingBottom: 18,
+    maxHeight: '72%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    marginBottom: 10,
+  },
+  modalTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
+  modalClose: { fontSize: 14, color: colors.subtext, fontWeight: '600' },
+  modalToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  modalAction: { fontSize: 13, fontWeight: '600', color: colors.primary },
+  modalHint: { fontSize: 11, color: colors.faint },
+  modalList: { paddingHorizontal: 8 },
+  modalEmpty: { textAlign: 'center', color: colors.subtext, paddingVertical: 28 },
+  convRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 8, gap: 10 },
+  convCheckHit: { padding: 4 },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: colors.faint,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.card,
+  },
+  checkboxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  checkboxTick: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', lineHeight: 16 },
+  convBody: { flex: 1, gap: 2 },
+  convTitle: { fontSize: 14, fontWeight: '600', color: colors.text },
+  convSub: { fontSize: 11, color: colors.subtext },
+  modalFooter: { paddingHorizontal: 18, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border },
+  deleteSelectedBtn: {
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: colors.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteSelectedDisabled: { backgroundColor: '#E5C4C4' },
+  deleteSelectedText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
   searchToggle: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import type { ChatMessage } from './types.js';
@@ -130,4 +130,61 @@ export function updateSessionMemory(sessionId: string, patch: { summary?: string
 /** 列出已落盘的所有会话（供后续多会话/记忆管理使用） */
 export function listSessionIds(): string[] {
   return [...cache.keys()];
+}
+
+export interface SessionMeta {
+  sessionId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+}
+
+function metaOf(session: StoredSession): SessionMeta {
+  const firstUser = session.messages.find((m) => m.role === 'user' && typeof m.content === 'string' && m.content.trim());
+  const content = firstUser?.content ? firstUser.content.trim().replace(/\s+/g, ' ') : '';
+  const title = content ? (content.length > 20 ? `${content.slice(0, 20)}…` : content) : '新对话';
+  return {
+    sessionId: session.sessionId,
+    title,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    messageCount: session.messages.length,
+  };
+}
+
+/** 扫描 data/sessions 目录，列出所有会话摘要（按更新时间倒序） */
+export function listSessionMetas(): SessionMeta[] {
+  const dir = sessionsDir();
+  if (!existsSync(dir)) return [];
+  const metas: SessionMeta[] = [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.json')) continue;
+    try {
+      const raw = JSON.parse(readFileSync(path.join(dir, name), 'utf8')) as StoredSession;
+      if (raw && typeof raw.sessionId === 'string' && Array.isArray(raw.messages)) {
+        metas.push(metaOf(raw));
+      }
+    } catch {
+      // 跳过损坏文件
+    }
+  }
+  return metas.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+}
+
+/** 删除若干会话（内存缓存 + 磁盘文件） */
+export function deleteSessions(sessionIds: string[]): string[] {
+  const deleted: string[] = [];
+  for (const sid of sessionIds) {
+    if (typeof sid !== 'string' || !sid) continue;
+    cache.delete(sid);
+    const file = path.join(sessionsDir(), fileNameOf(sid));
+    try {
+      if (existsSync(file)) unlinkSync(file);
+      deleted.push(sid);
+    } catch (err) {
+      console.warn('[session-store] 删除失败:', file, err instanceof Error ? err.message : err);
+    }
+  }
+  return deleted;
 }

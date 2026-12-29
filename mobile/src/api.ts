@@ -126,3 +126,13 @@ export async function resumeChat(opts: {
   }
   await readSSE(res, opts.onEvent);
 }
+
+/** 删除服务端落盘的若干会话（对话记录管理用，本地删除后顺带清理服务端） */
+export async function deleteServerSessions(ids: string[]): Promise<void> {
+  const res = await httpFetch(`${API_BASE}/api/sessions/delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  });
+  if (!res.ok) throw new Error(`delete sessions ${res.status}`);
+}

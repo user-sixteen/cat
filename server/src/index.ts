@@ -8,6 +8,7 @@ import { config } from './config.js';
 import { provider } from './llm/index.js';
 import { mapEnabled } from './mcp.js';
 import { searchProviderName } from './search.js';
+import { deleteSessions, listSessionMetas } from './session-store.js';
 import type { AgentEvent, ClientToolResult } from './types.js';
 
 const app = new Hono();
@@ -116,6 +117,23 @@ app.post('/api/chat/resume', async (c) => {
   }
 
   return sse(c, (emit, signal) => resumeRun({ runId, results, emit, signal }));
+});
+
+// 对话记录管理：列出 / 批量删除落盘的会话
+app.get('/api/sessions', (c) => c.json({ sessions: listSessionMetas() }));
+
+app.post('/api/sessions/delete', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: '请求体需为 JSON' }, 400);
+  }
+  const input = (body ?? {}) as { ids?: unknown };
+  if (!Array.isArray(input.ids)) return c.json({ error: 'ids 需为数组' }, 400);
+  const ids = input.ids.filter((x): x is string => typeof x === 'string' && x.length > 0);
+  const deleted = deleteSessions(ids);
+  return c.json({ ok: true, deleted });
 });
 
 app.notFound((c) => c.json({ error: 'not found' }, 404));
