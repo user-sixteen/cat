@@ -38,9 +38,10 @@ const TOOL_LABELS: Record<string, string> = {
   create_reminder: '创建提醒',
   create_calendar_event: '创建日程',
   list_today_schedule: '查询日程',
+  web_search: '联网搜索',
 };
 
-const SUGGESTIONS = ['今天有什么安排', '明天下午三点和张总开会', '提醒我今晚八点吃药'];
+const SUGGESTIONS = ['今天有什么安排', '明天下午三点和张总开会', '今天深圳天气怎么样'];
 
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}_${Date.now()}_${seq++}`;

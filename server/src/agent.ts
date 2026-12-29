@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { provider } from './llm/index.js';
-import { toolDefs } from './tools.js';
+import { executeServerTool } from './server-tools.js';
+import { DEVICE_TOOL_NAMES, toolDefs } from './tools.js';
 import { formatNowForPrompt } from './time.js';
 import type { AgentEvent, ChatMessage, ClientToolResult, ToolCall, Usage } from './types.js';
 
@@ -40,10 +41,10 @@ function buildSystemPrompt(): string {
     '行为规则：',
     '1. 用户要求创建提醒、创建日程/会议、查询某天安排时，必须调用对应工具，不要凭空编造结果。',
     '2. 所有时间必须换算成绝对时间，使用 ISO 8601 且带 +08:00 时区，例如 2026-12-29T15:00:00+08:00；“明天下午三点”这类相对时间要基于当前时间换算。',
-    '3. 工具在用户手机的系统日历上执行，结果会以 tool 消息返回。成功后用简洁的中文向用户确认，适合手机阅读，不要输出大段 JSON 或原始数据。',
+    '3. 日历类工具在用户手机的系统日历上执行，结果会以 tool 消息返回。成功后用简洁的中文向用户确认，适合手机阅读，不要输出大段 JSON 或原始数据，也不要使用 **加粗**、# 标题这类 Markdown 标记，链接直接写完整 URL。',
     '4. 查询“明天/后天”的安排时，把日期换算成 YYYY-MM-DD 传给 list_today_schedule 的 date 参数。',
     '5. 如果工具返回失败（例如用户没给日历权限），向用户说明原因并给出解决办法，不要假装成功。',
-    '6. 与日程无关的问题正常用中文回答；无法联网查询实时信息时如实说明。',
+    '6. 涉及实时信息、新闻、天气、股价、赛事、最新事件，或你不确定的事实时，先调用 web_search 搜索，再基于搜索结果回答，并在回答末尾列出参考来源（标题 + 完整链接）；搜索失败或没有结果时如实说明，不要编造。与日程无关的问题正常用中文回答。',
   ].join('\n');
 }
 
@@ -65,7 +66,8 @@ function parseArgs(raw: string): Record<string, unknown> {
 
 /**
  * 推进一轮 Agent 循环：
- * - 模型要调工具 → 记到 pendingRuns 并发出 tool_pending，挂起等待客户端执行
+ * - 服务端工具（web_search）当场执行并把结果回填，然后继续循环
+ * - 手机端工具（日历类）→ 记到 pendingRuns 并发出 tool_pending，挂起等待客户端执行
  * - 模型给出最终回答 → 保存会话历史并发出 done
  */
 async function drive(
@@ -91,7 +93,36 @@ async function drive(
 
     if (toolCalls.length > 0) {
       run.messages.push({ role: 'assistant', content: assistantText || null, tool_calls: toolCalls });
-      const calls = toolCalls.map((tc) => ({
+
+      // 服务端工具当场执行；手机端工具收集起来，挂起等 App 回传
+      const deviceCalls: ToolCall[] = [];
+      for (const tc of toolCalls) {
+        const name = tc.function.name;
+        const args = parseArgs(tc.function.arguments);
+        if (DEVICE_TOOL_NAMES.has(name)) {
+          deviceCalls.push(tc);
+          continue;
+        }
+        await emit({ type: 'tool_call', id: tc.id, name, arguments: args });
+        let outcome: Awaited<ReturnType<typeof executeServerTool>>;
+        try {
+          outcome = await executeServerTool(name, args, signal);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '工具执行失败';
+          outcome = { ok: false, summary: msg, message: `工具执行失败：${msg}` };
+        }
+        await emit({ type: 'tool_result', id: tc.id, name, ok: outcome.ok, summary: outcome.summary });
+        run.messages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          name,
+          content: JSON.stringify({ ok: outcome.ok, message: outcome.message, data: outcome.data }),
+        });
+      }
+
+      if (deviceCalls.length === 0) continue; // 全是服务端工具，直接拿结果进下一步模型调用
+
+      const calls = deviceCalls.map((tc) => ({
         id: tc.id,
         name: tc.function.name,
         arguments: parseArgs(tc.function.arguments),
@@ -99,7 +130,7 @@ async function drive(
       for (const call of calls) {
         await emit({ type: 'tool_call', id: call.id, name: call.name, arguments: call.arguments });
       }
-      run.pendingCalls = toolCalls;
+      run.pendingCalls = deviceCalls;
       run.touchedAt = Date.now();
       pendingRuns.set(run.id, run);
       await emit({ type: 'tool_pending', runId: run.id, calls });

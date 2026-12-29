@@ -1,10 +1,33 @@
 import type { ToolDef } from './types.js';
 
 /**
- * 工具只在这里定义 Schema，实际执行在手机端（expo-calendar 读写系统日历）。
- * 模型发出 tool_calls → 服务端挂起本轮并发 tool_pending → App 执行后调 /api/chat/resume 回传结果。
+ * 工具分两类：
+ * - 服务端工具（web_search）：在 Agent 循环里直接执行（见 server-tools.ts）
+ * - 手机端工具（日历/提醒/查询）：模型发出 tool_calls → 服务端挂起本轮并发 tool_pending → App 用 expo-calendar 执行后调 /api/chat/resume 回传结果
  */
+export const DEVICE_TOOL_NAMES = new Set(['create_reminder', 'create_calendar_event', 'list_today_schedule']);
+
 export const toolDefs: ToolDef[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'web_search',
+      description:
+        '联网搜索网页，获取实时或可能过时的信息。当用户询问新闻、天气、股价、赛事、最新事件、产品价格、人物近况，或需要查证事实、你不确定答案时，先调用本工具搜索，再基于结果回答。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: '搜索关键词，用简短关键词而不是整句，不要带“今天/2026年12月29日”这类日期词，例如“深圳天气”“最新科技新闻”“英伟达股价”',
+          },
+          count: { type: 'integer', description: '返回结果条数，1-8，默认 5' },
+        },
+        required: ['query'],
+        additionalProperties: false,
+      },
+    },
+  },
   {
     type: 'function',
     function: {

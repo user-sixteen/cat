@@ -193,12 +193,18 @@ export const mockProvider: LLMProvider = {
       return;
     }
 
+    if (/(搜索|搜一下|搜搜|查一下|查查|最新|新闻|天气|股价|比分|热搜|联网)/.test(text)) {
+      yield toolCall('web_search', { query: text });
+      return;
+    }
+
     yield* streamText(
       [
         '（离线演示模式）我是 Cat 日程助手，可以试试：',
         '· 创建日程：“明天下午三点和张总开会”',
         '· 创建提醒：“提醒我今晚八点吃药”',
         '· 查询安排：“今天有什么安排”',
+        '· 联网搜索：“今天深圳天气怎么样”',
         '在 server/.env 里配置 DEEPSEEK_API_KEY 后，将由 DeepSeek 驱动对话。',
       ].join('\n'),
     );

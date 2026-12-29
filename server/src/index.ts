@@ -6,6 +6,7 @@ import { streamSSE } from 'hono/streaming';
 import { resumeRun, startRun } from './agent.js';
 import { config } from './config.js';
 import { provider } from './llm/index.js';
+import { searchProviderName } from './search.js';
 import type { AgentEvent, ClientToolResult } from './types.js';
 
 const app = new Hono();
@@ -23,12 +24,19 @@ app.get('/', (c) =>
   c.json({
     name: 'cat-server',
     llm: provider.name,
+    search: searchProviderName,
     endpoints: ['GET /health', 'POST /api/chat', 'POST /api/chat/resume'],
   }),
 );
 
 app.get('/health', (c) =>
-  c.json({ ok: true, llm: provider.name, mock: provider.name === 'mock', time: new Date().toISOString() }),
+  c.json({
+    ok: true,
+    llm: provider.name,
+    mock: provider.name === 'mock',
+    search: searchProviderName,
+    time: new Date().toISOString(),
+  }),
 );
 
 function sse(c: Context, run: (emit: (event: AgentEvent) => Promise<void>, signal: AbortSignal) => Promise<void>) {
@@ -106,5 +114,7 @@ app.post('/api/chat/resume', async (c) => {
 app.notFound((c) => c.json({ error: 'not found' }, 404));
 
 serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
-  console.log(`Cat server listening on http://${config.host}:${info.port} (llm=${provider.name})`);
+  console.log(
+    `Cat server listening on http://${config.host}:${info.port} (llm=${provider.name}, search=${searchProviderName})`,
+  );
 });

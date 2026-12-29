@@ -2,9 +2,9 @@
 
 聊天 + 日程助手 demo：客户端 **Expo（React Native + TypeScript）**，后端 **Hono + Node（TypeScript）**，模型 **DeepSeek（OpenAI 兼容接口）**，**手写 Agent 循环**。
 
-- **工具在手机端执行**：App 用 `expo-calendar` 直接读写**系统日历**（Android CalendarProvider / iOS EventKit），日程会出现在系统日历和其他日历 App 里
-- 3 个工具：`create_reminder`（创建带提醒的事件）、`create_calendar_event`（创建日程）、`list_today_schedule`（查询某天日程/提醒）
-- Agent 循环是“可挂起”的两段式：服务端发现工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 把结果回传，服务端继续流式回答
+- **工具分两类执行**：日历工具（`create_reminder`、`create_calendar_event`、`list_today_schedule`）在手机端由 `expo-calendar` 读写**系统日历**（Android CalendarProvider / iOS EventKit）；联网搜索工具（`web_search`）在服务端执行
+- **联网搜索**：聊天时涉及实时信息（新闻、天气、股价等）会自动调用 `web_search` 检索网上信息并附参考来源。默认用免 Key 的 Bing RSS（国内可直连），配 Key 后可用 Tavily / 博查 / Serper；会抓取前 2 条结果的正文摘录，搜索词自动去掉日期词以提升结果质量
+- Agent 循环是“可挂起”的两段式：服务端发现手机端工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 把结果回传，服务端继续流式回答；服务端工具（`web_search`）在循环里当场执行并把结果回填给模型
 - 没配 `DEEPSEEK_API_KEY` 时自动进入**离线 mock 模式**，不花钱也能把整条链路跑通
 - 已预留阿里云 Docker 部署（Dockerfile + docker-compose + Caddy HTTPS）
 
@@ -28,7 +28,9 @@
 │   ├── src/
 │   │   ├── index.ts         # 路由：/health /api/chat /api/chat/resume
 │   │   ├── agent.ts         # 可挂起的 Agent 循环（startRun / resumeRun，≤5 步）
-│   │   ├── tools.ts         # 3 个工具的 Schema（执行在手机端）
+│   │   ├── tools.ts         # 4 个工具的 Schema + 手机端工具名单
+│   │   ├── server-tools.ts  # 服务端执行的工具（web_search）
+│   │   ├── search.ts        # 搜索提供方：bing（免 Key）/ tavily / bocha / serper
 │   │   ├── time.ts          # 北京时间处理
 │   │   └── llm/
 │   │       ├── deepseek.ts  # DeepSeek 流式 + tool_calls 解析
@@ -136,13 +138,28 @@ curl -N -X POST http://localhost:8787/api/chat \
   -d '{"message":"今天有什么安排"}'
 ```
 
-## 工具定义（Schema 在服务端，执行在手机端）
+## 工具定义（Schema 在服务端；日历工具手机端执行，web_search 服务端执行）
 
-| 工具 | 作用 | 参数 | Android/iOS 落点 |
+| 工具 | 执行位置 | 作用 | 参数 |
 |---|---|---|---|
-| `create_reminder` | 创建提醒 | `title`、`remind_at`（ISO 8601，带 `+08:00`） | 系统日历里的一个 15 分钟事件 + 到点提醒（notes 带 `[Cat:提醒]` 标记） |
-| `create_calendar_event` | 创建日程 | `title`、`start_at`，可选 `end_at`（缺省 1 小时）、`location`、`note` | 系统日历事件 |
-| `list_today_schedule` | 查询某天日程/提醒 | `date?`（`YYYY-MM-DD`，缺省今天） | 读系统日历当天事件 |
+| `web_search` | 服务端 | 联网搜索，获取实时信息 | `query`（短关键词，如“深圳天气”）、`count?`（1–8，默认 5） |
+| `create_reminder` | 手机端 | 创建提醒 | `title`、`remind_at`（ISO 8601，带 `+08:00`） |
+| `create_calendar_event` | 手机端 | 创建日程 | `title`、`start_at`，可选 `end_at`（缺省 1 小时）、`location`、`note` |
+| `list_today_schedule` | 手机端 | 查询某天日程/提醒 | `date?`（`YYYY-MM-DD`，缺省今天） |
+
+联网搜索的配置（`server/.env`）：
+
+```
+SEARCH_PROVIDER=auto          # auto / bing / tavily / bocha / serper / off
+TAVILY_API_KEY=               # 可选，配了 auto 会优先用
+BOCHA_API_KEY=                # 可选（博查 web-search）
+SERPER_API_KEY=               # 可选（Google Serper）
+# SEARCH_FETCH_PAGES=2        # 抓取前几条结果的正文摘录，0 关闭，默认 2
+```
+
+- `auto`：有 Key 的优先（tavily → bocha → serper），都没有就用免 Key 的 Bing RSS
+- 搜索词会先做简化（去掉 `2026年12月29日`、`今天/现在` 等词），因为 Bing RSS 对长句 + 日期效果差
+- 搜索结果是 `{title, url, snippet}`；对 Bing/Serper 还会抓取前 `SEARCH_FETCH_PAGES` 条结果页正文（去标签、1200 字），模型据此回答并在末尾列出参考来源
 
 手机端（`mobile/src/calendar.ts`）的日历策略：
 
@@ -232,13 +249,18 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - “日程”页从系统日历读出当天安排（支持 `‹ ›` 前后切日期与“回到今天”，例如切到 12月29日 能看到“和张总开会 15:00–16:00”“和王总开会 15:00–18:00”）；今天没有安排时还会提示“明天有 N 项安排”的快捷入口；可删除；
   - 点击“今天有什么安排” → 工具卡片“查询日程 · 2026-12-28 共 1 项：- [提醒] 12月28日 20:00 吃药” → 模型回答“今天只有 1 项安排：20:00 吃药…”；
   - 系统日历权限弹窗（Expo Go → 读写日历）已授予并通过。
-- **未验证项**：① Docker 镜像构建（本机 Docker daemon 未启动，已用 `docker compose config` 校验配置语法）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）。
+- **联网搜索（真实 DeepSeek + 免 Key 的 Bing RSS，已实际验证）**：
+  - 后端直测“今天深圳天气怎么样？”：模型调用 `web_search {"query":"深圳天气"}` → 找到 5 条结果（中国天气网、深圳气象局等）+ 正文摘录 → 回答“深圳今天（12月29日）晴，13～20℃…”并附参考来源，约 2.4s；
+  - MuMu 里点“今天深圳天气怎么样”：工具卡片显示“工具调用 · 联网搜索 · 完成 · 搜索「深圳天气」：找到 5 条结果（…）”，回答含天气数据和来源链接（Agent 2 步 · 4.1s）；
+  - mock 模式下含“搜索/最新/新闻/天气”等词的输入也会触发 `web_search` 工具调用。
+- **未验证项**：① Docker 镜像构建（本机 Docker daemon 未启动，已用 `docker compose config` 校验配置语法）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测。
 
 ## 已知限制（Demo 范围）
 
 - 会话历史存在服务端内存，重启即清空；依赖服务端保存的 `pendingRuns`（10 分钟过期）
 - 工具在手机端执行，因此 **Web 端无法使用日程功能**（会提示到 Android / iOS 上运行）
 - 没有工具确认门禁（写操作直接执行）、无鉴权/限流、CORS 全开
+- 联网搜索默认走 Bing RSS（非官方接口，可能限流或结果质量波动）；生产环境建议在 `server/.env` 配 Tavily / 博查 / Serper 的 Key
 - 提醒实现为“系统日历事件 + 到点提醒（alarm）”，依赖系统日历/时钟的通知权限
 - 第三方日历 App 是否显示 Cat 日历里的日程取决于其自身同步机制（例如 Fossify Calendar 使用自己的本地同步库，不实时读 CalendarProvider）
 - 语音输入、分享入口、小组件、长期记忆等未实现
