@@ -456,7 +456,6 @@ function summarizeToolNames(tools: ToolStep[]): string {
 function ToolGroup({ tools }: { tools: ToolStep[] }) {
   const [expanded, setExpanded] = useState(false);
   if (tools.length === 0) return null;
-  if (tools.length === 1) return <ToolCard step={tools[0]} />;
 
   const running = tools.some((t) => t.ok === undefined);
   const failed = tools.filter((t) => t.ok === false).length;
