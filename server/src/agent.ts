@@ -1,21 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { provider } from './llm/index.js';
 import { executeServerTool, getAllToolDefs } from './server-tools.js';
+import { appendMessages, recentMessages } from './session-store.js';
 import { DEVICE_TOOL_NAMES } from './tools.js';
 import { formatNowForPrompt } from './time.js';
 import type { AgentEvent, ChatMessage, ClientToolResult, ToolCall, Usage } from './types.js';
 
 const MAX_STEPS = 10;
+/** 发给模型的最近消息窗口（完整历史落盘在 data/sessions/<id>.json） */
 const MAX_HISTORY = 40;
 const RUN_TTL_MS = 10 * 60 * 1000;
-
-/** 会话历史只放内存：服务重启即清空，够 demo 用 */
-const sessions = new Map<string, ChatMessage[]>();
 
 interface PendingRun {
   id: string;
   sessionId: string;
   messages: ChatMessage[];
+  /** run.messages 里从哪个下标开始是本轮新增的消息（结束时追加落盘） */
+  historyStartIndex: number;
   steps: number;
   startedAt: number;
   usage?: Usage;
@@ -49,13 +50,6 @@ function buildSystemPrompt(): string {
     '8. 用户没有说明出发地（例如只说“去机场怎么走”“附近有什么好吃的”）时，绝不要沿用之前对话里出现过的地点当起点，先用 get_current_location 获取手机当前位置作为起点/中心点（把返回的“经度,纬度”直接作为 maps_direction_* 的 origin 或 maps_around_search 的 location），并告诉用户“按你当前位置计算”；如果获取定位失败，再询问用户从哪里出发。',
     '9. 路线推荐必须按距离给出合理组合，不要只查一种方式：① 全程 ≤3 公里：优先查并推荐步行（maps_direction_walking）和骑行（maps_direction_bicycling），可再补一个公交或驾车作对比；② 3–15 公里：查骑行、公交、驾车中合理的 2–3 种并给出首选与理由；③ 15–100 公里：查公交和驾车，并说明步行/骑行是否合适；④ 超过约 100 公里或驾车需 2 小时以上（跨城/长途）：除驾车/公交外必须补充火车/飞机方案——用 web_search 查“出发地 到 目的地 高铁 动车 车次”“出发地 到 目的地 机票 航班”给出大致耗时与票价，并附上工具结果里的「高德火车票查询链接」（t=4）和「高德飞机票查询链接」（t=10）。回答开头先用一两句话给出「推荐方案 + 理由（按距离、时间、费用）」，再分出行方式列出耗时/距离和对应的可点链接。',
   ].join('\n');
-}
-
-function trimHistory(messages: ChatMessage[], max = MAX_HISTORY): ChatMessage[] {
-  if (messages.length <= max) return messages;
-  let i = messages.length - max;
-  while (i < messages.length && messages[i].role !== 'user') i += 1;
-  return i < messages.length ? messages.slice(i) : messages.slice(messages.length - max);
 }
 
 function parseArgs(raw: string): Record<string, unknown> {
@@ -142,13 +136,13 @@ async function drive(
     }
 
     run.messages.push({ role: 'assistant', content: assistantText });
-    sessions.set(run.sessionId, trimHistory(run.messages.slice(1)));
+    appendMessages(run.sessionId, run.messages.slice(run.historyStartIndex));
     pendingRuns.delete(run.id);
     await emit({ type: 'done', latencyMs: Date.now() - run.startedAt, steps: run.steps, usage: run.usage });
     return;
   }
 
-  sessions.set(run.sessionId, trimHistory(run.messages.slice(1)));
+  appendMessages(run.sessionId, run.messages.slice(run.historyStartIndex));
   pendingRuns.delete(run.id);
   await emit({ type: 'delta', text: '（本轮工具调用次数已达上限，先停在这里。）' });
   await emit({ type: 'done', latencyMs: Date.now() - run.startedAt, steps: run.steps, usage: run.usage });
@@ -164,7 +158,8 @@ export interface StartRunOptions {
 /** 第一段：收到用户消息，开始一轮（可能挂起等待手机端执行工具） */
 export async function startRun({ sessionId, message, emit, signal }: StartRunOptions): Promise<void> {
   sweepRuns();
-  const history = sessions.get(sessionId) ?? [];
+  // 最近 MAX_HISTORY 条作为模型上下文；完整历史已落盘在 data/sessions/<id>.json
+  const history = recentMessages(sessionId, MAX_HISTORY);
   const run: PendingRun = {
     id: randomUUID(),
     sessionId,
@@ -173,6 +168,7 @@ export async function startRun({ sessionId, message, emit, signal }: StartRunOpt
       ...history,
       { role: 'user', content: message },
     ],
+    historyStartIndex: 1 + history.length,
     steps: 0,
     startedAt: Date.now(),
     pendingCalls: [],

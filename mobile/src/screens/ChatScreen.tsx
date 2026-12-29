@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
   FlatList,
@@ -54,8 +55,12 @@ const TOOL_LABELS: Record<string, string> = {
 
 const SUGGESTIONS = ['今天有什么安排', '明天下午三点和张总开会', '今天深圳天气怎么样', '去宝安机场怎么走'];
 
+const CHAT_SESSION_KEY = 'cat.chat.sessionId.v1';
+const CHAT_ITEMS_KEY = 'cat.chat.items.v1';
+
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}_${Date.now()}_${seq++}`;
+const newSessionId = () => `sess_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
 
 /**
  * 轻量 Markdown 渲染：模型偶尔仍会输出 **加粗**、[标题](链接)、# 标题，
@@ -122,8 +127,57 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const [items, setItems] = useState<ChatItem[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
-  const sessionIdRef = useRef(`sess_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`);
+  const [hydrated, setHydrated] = useState(false);
+  const sessionIdRef = useRef('');
   const listRef = useRef<FlatList<ChatItem>>(null);
+
+  // 启动时从本地恢复 sessionId 和上次的聊天记录（重开 App 对话还在，服务端也能接上历史）
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [savedSession, savedItems] = await Promise.all([
+          AsyncStorage.getItem(CHAT_SESSION_KEY),
+          AsyncStorage.getItem(CHAT_ITEMS_KEY),
+        ]);
+        let sid = savedSession;
+        if (!sid) {
+          sid = newSessionId();
+          await AsyncStorage.setItem(CHAT_SESSION_KEY, sid);
+        }
+        if (cancelled) return;
+        sessionIdRef.current = sid;
+        if (savedItems) {
+          const parsed = JSON.parse(savedItems) as ChatItem[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            // 上次没跑完就退出 App 的回复，标记为中断
+            const restored = parsed.map((it) =>
+              it.role === 'assistant' && it.status === 'streaming'
+                ? { ...it, status: 'error' as const, error: '上次回复被中断了' }
+                : it,
+            );
+            setItems(restored);
+          }
+        }
+      } catch {
+        // 本地存储不可用时退回纯内存状态
+      } finally {
+        if (!cancelled) setHydrated(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 聊天记录变化时防抖写入本地（流式输出时不会每个字都写盘）
+  useEffect(() => {
+    if (!hydrated) return;
+    const timer = setTimeout(() => {
+      void AsyncStorage.setItem(CHAT_ITEMS_KEY, JSON.stringify(items));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [items, hydrated]);
   /** 用户当前是否在列表底部附近：只有接近底部时才自动滚到底，避免阅读/展开工具卡片时被拽走 */
   const nearBottomRef = useRef(true);
 
@@ -142,6 +196,11 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
       if (!message || sending) return;
       setInput('');
       setSending(true);
+
+      if (!sessionIdRef.current) {
+        sessionIdRef.current = newSessionId();
+        void AsyncStorage.setItem(CHAT_SESSION_KEY, sessionIdRef.current);
+      }
 
       const assistantId = nextId('a');
       setItems((prev) => [

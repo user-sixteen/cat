@@ -31,6 +31,7 @@
 │   │   ├── agent.ts         # 可挂起的 Agent 循环（startRun / resumeRun，≤5 步）
 │   │   ├── tools.ts         # 4 个工具的 Schema + 手机端工具名单
 │   │   ├── server-tools.ts  # 服务端执行的工具（web_search + 高德地图 MCP 工具适配）
+│   │   ├── session-store.ts # 会话历史落盘：data/sessions/<sessionId>.json（带时间戳，预留 summary/memories 给长期记忆）
 │   │   ├── mcp.ts           # 高德地图 MCP 客户端（@modelcontextprotocol/sdk）
 │   │   ├── search.ts        # 搜索提供方：bing（免 Key）/ tavily / bocha / serper
 │   │   ├── time.ts          # 北京时间处理
@@ -281,11 +282,15 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - MuMu 里点“从深圳北站到宝安机场怎么坐地铁” → 点回答末尾的“打开高德地图导航” → 高德地图打开**公共交通**路线规划页（深圳北站 → 深圳宝安国际机场，公共交通 tab，1 小时 10 分，地铁 5 号线换 11 号线）；
   - “深圳湾公园附近有什么好吃的？”：`maps_geo` → `maps_around_search`（2 公里内 20 个结果）→ 分类推荐餐厅（约 4.4s，3 步）；
   - MuMu 里点“从深圳北站到宝安机场怎么坐地铁”：三张工具卡片（地图·地址解析 ×2、地图·公交路线，均“完成”）+ 换乘方案回答 + 高德导航链接（Agent 3 步 · 3.7s）。
+- **会话持久化（已实际验证）**：服务端发一条消息后 `server/data/sessions/<sessionId>.json` 生成（含 user/assistant 消息与 `at` 时间戳）；**重启后端**后同一 sessionId 追问“我最喜欢的城市是哪里？”仍能答出上一轮说过的“杭州”，文件累计 4 条消息；客户端在 MuMu 上发“今天有什么安排”后 **force-stop Expo Go 再重开**，对话（含工具卡片与回答）从本地恢复；客户端用的 sessionId 与服务端落盘文件一致；
 - **未验证项**：① Docker 镜像构建（本机 Docker daemon 未启动，已用 `docker compose config` 校验配置语法）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（Bing RSS），航班票价的搜索结果质量一般，回答会如实说明查不到，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面。
 
 ## 已知限制（Demo 范围）
 
-- 会话历史存在服务端内存，重启即清空；依赖服务端保存的 `pendingRuns`（10 分钟过期）
+- 会话历史**持久化**：服务端每个会话落盘在 `DATA_DIR/sessions/<sessionId>.json`（Docker 里是 `cat-data` 卷的 `/data/sessions`），每条消息带 `at` 时间戳，文件里留有 `summary` / `memories` 字段作为长期记忆预留；发给模型的上下文仍是最近 40 条（`MAX_HISTORY`），落盘最多保留 500 条
+- 客户端（`ChatScreen`）把消息列表和 `sessionId` 存到本地 AsyncStorage（`cat.chat.items.v1` / `cat.chat.sessionId.v1`），重开 App 或热更新后自动恢复对话并接着用同一个 sessionId；本地失效或换设备时会开始新会话（旧服务端文件仍保留在磁盘上）
+- 挂起中的工具调用轮次（`pendingRuns`）仍只在内存里，10 分钟过期；服务重启会丢弃“等待手机执行工具”的那一轮（已完成的对话不受影响）
+- 暂未做多会话列表/切换/删除（当前客户端固定用一个会话；服务端已按会话分文件，后续可按 `data/sessions` 扩展）
 - 工具在手机端执行，因此 **Web 端无法使用日程功能**（会提示到 Android / iOS 上运行）
 - 没有工具确认门禁（写操作直接执行）、无鉴权/限流、CORS 全开
 - 联网搜索默认走 Bing RSS（非官方接口，可能限流或结果质量波动）；生产环境建议在 `server/.env` 配 Tavily / 博查 / Serper 的 Key
