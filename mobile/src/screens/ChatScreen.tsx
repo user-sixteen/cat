@@ -530,6 +530,43 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
   );
 }
 
+/** 把回答末尾的“参考来源”段落从正文里拆出来，交给可折叠的 SourcesBlock 渲染 */
+function splitSources(text: string): { body: string; sources: string; sourceCount: number } {
+  const headingRe =
+    /(?:^|\n)\s*(?:\*\*)?\s*(?:参考来源|参考资料|参考链接|资料来源|信息来源)\s*(?:\*\*)?\s*[:：]?[ \t]*/;
+  const m = text.match(headingRe);
+  if (!m || m.index === undefined) return { body: text, sources: '', sourceCount: 0 };
+  const body = text.slice(0, m.index).trimEnd();
+  const sources = text.slice(m.index + m[0].length).trim();
+  if (!sources || !/(https?:\/\/|amapuri:\/\/)/.test(sources)) return { body: text, sources: '', sourceCount: 0 };
+  const sourceCount = Math.max(
+    1,
+    sources.split('\n').filter((line) => /(https?:\/\/|amapuri:\/\/)/.test(line)).length,
+  );
+  return { body, sources, sourceCount };
+}
+
+/** 参考来源折叠块：默认收起，点击展开/收起 */
+function SourcesBlock({ text, count }: { text: string; count: number }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <View style={styles.sourcesBlock}>
+      <Pressable
+        style={({ pressed }) => [styles.sourcesHeader, pressed && styles.pressed]}
+        onPress={() => setExpanded((v) => !v)}
+      >
+        <Text style={styles.sourcesTitle}>参考来源 · {count} 条</Text>
+        <Text style={styles.sourcesToggle}>{expanded ? '收起 ▲' : '展开 ▼'}</Text>
+      </Pressable>
+      {expanded && (
+        <View style={styles.sourcesBody}>
+          <Text style={styles.sourcesText}>{renderInline(text)}</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
 function MessageBubble({ item }: { item: ChatItem }) {
   if (item.role === 'user') {
     return (
@@ -543,16 +580,18 @@ function MessageBubble({ item }: { item: ChatItem }) {
 
   const waiting =
     item.status === 'streaming' && item.text.length === 0 && item.tools.every((t) => t.ok !== undefined);
+  const { body, sources, sourceCount } = splitSources(item.text);
 
   return (
     <View style={[styles.row, styles.rowAssistant]}>
       <View style={styles.assistantBubble}>
         <ToolGroup tools={item.tools} />
-        {item.text.length > 0 && (
+        {body.length > 0 && (
           <Text style={[styles.assistantText, item.status === 'error' && styles.errorText]}>
-            {renderInline(item.text)}
+            {renderInline(body)}
           </Text>
         )}
+        {sources.length > 0 && <SourcesBlock text={sources} count={sourceCount} />}
         {item.status === 'error' && item.error && item.text.length === 0 && (
           <Text style={styles.errorText}>{item.error}</Text>
         )}
@@ -703,6 +742,24 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   assistantText: { fontSize: 15, lineHeight: 23, color: colors.text },
+  sourcesBlock: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    backgroundColor: colors.toolBg,
+    overflow: 'hidden',
+  },
+  sourcesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  sourcesTitle: { fontSize: 12, fontWeight: '600', color: colors.text },
+  sourcesToggle: { fontSize: 11, fontWeight: '700', color: colors.primary },
+  sourcesBody: { paddingHorizontal: 10, paddingBottom: 8 },
+  sourcesText: { fontSize: 12, lineHeight: 19, color: colors.subtext },
   mdBold: { fontWeight: '700' },
   mdLink: { color: colors.primary, textDecorationLine: 'underline' },
   mdCode: { fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }), fontSize: 13 },
