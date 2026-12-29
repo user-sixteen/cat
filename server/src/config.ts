@@ -27,6 +27,12 @@ export const config = {
   tavilyApiKey: process.env.TAVILY_API_KEY ?? '',
   bochaApiKey: process.env.BOCHA_API_KEY ?? '',
   serperApiKey: process.env.SERPER_API_KEY ?? '',
+  amapMcpKey: (process.env.AMAP_MCP_KEY ?? '').trim(),
+  mapMcpUrl:
+    (process.env.MAP_MCP_URL ?? '').trim() ||
+    ((process.env.AMAP_MCP_KEY ?? '').trim()
+      ? `https://mcp.amap.com/mcp?key=${encodeURIComponent((process.env.AMAP_MCP_KEY ?? '').trim())}`
+      : ''),
 };
 
 export const useMock = process.env.LLM_MODE === 'mock' || !config.deepseekApiKey;

@@ -2,8 +2,9 @@
 
 聊天 + 日程助手 demo：客户端 **Expo（React Native + TypeScript）**，后端 **Hono + Node（TypeScript）**，模型 **DeepSeek（OpenAI 兼容接口）**，**手写 Agent 循环**。
 
-- **工具分两类执行**：日历工具（`create_reminder`、`create_calendar_event`、`list_today_schedule`）在手机端由 `expo-calendar` 读写**系统日历**（Android CalendarProvider / iOS EventKit）；联网搜索工具（`web_search`）在服务端执行
+- **工具分两类执行**：日历工具（`create_reminder`、`create_calendar_event`、`list_today_schedule`）在手机端由 `expo-calendar` 读写**系统日历**（Android CalendarProvider / iOS EventKit）；`web_search` 和高德地图 MCP 工具在服务端执行
 - **联网搜索**：聊天时涉及实时信息（新闻、天气、股价等）会自动调用 `web_search` 检索网上信息并附参考来源。默认用免 Key 的 Bing RSS（国内可直连），配 Key 后可用 Tavily / 博查 / Serper；会抓取前 2 条结果的正文摘录，搜索词自动去掉日期词以提升结果质量
+- **高德地图 MCP**：在 `server/.env` 填 `AMAP_MCP_KEY`（高德开放平台「Web服务」类型 Key）后，服务端用官方 MCP SDK 连接 `https://mcp.amap.com/mcp`，把地址解析、地点/周边搜索、驾车/公交/步行路线、天气、导航链接 8 个工具暴露给模型；问路时模型会自己先 `maps_geo` 转坐标再 `maps_direction_*` 规划路线
 - Agent 循环是“可挂起”的两段式：服务端发现手机端工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 把结果回传，服务端继续流式回答；服务端工具（`web_search`）在循环里当场执行并把结果回填给模型
 - 没配 `DEEPSEEK_API_KEY` 时自动进入**离线 mock 模式**，不花钱也能把整条链路跑通
 - 已预留阿里云 Docker 部署（Dockerfile + docker-compose + Caddy HTTPS）
@@ -29,7 +30,8 @@
 │   │   ├── index.ts         # 路由：/health /api/chat /api/chat/resume
 │   │   ├── agent.ts         # 可挂起的 Agent 循环（startRun / resumeRun，≤5 步）
 │   │   ├── tools.ts         # 4 个工具的 Schema + 手机端工具名单
-│   │   ├── server-tools.ts  # 服务端执行的工具（web_search）
+│   │   ├── server-tools.ts  # 服务端执行的工具（web_search + 高德地图 MCP 工具适配）
+│   │   ├── mcp.ts           # 高德地图 MCP 客户端（@modelcontextprotocol/sdk）
 │   │   ├── search.ts        # 搜索提供方：bing（免 Key）/ tavily / bocha / serper
 │   │   ├── time.ts          # 北京时间处理
 │   │   └── llm/
@@ -143,6 +145,7 @@ curl -N -X POST http://localhost:8787/api/chat \
 | 工具 | 执行位置 | 作用 | 参数 |
 |---|---|---|---|
 | `web_search` | 服务端 | 联网搜索，获取实时信息 | `query`（短关键词，如“深圳天气”）、`count?`（1–8，默认 5） |
+| `maps_geo` / `maps_text_search` / `maps_around_search` / `maps_direction_driving` / `maps_direction_transit_integrated` / `maps_direction_walking` / `maps_weather` / `maps_schema_navi` | 服务端（高德地图 MCP） | 地址解析、地点/周边搜索、驾车/公交/步行路线、天气、高德导航链接 | 见高德 MCP 工具 Schema（由 `tools/list` 动态转成 ToolDef） |
 | `create_reminder` | 手机端 | 创建提醒 | `title`、`remind_at`（ISO 8601，带 `+08:00`） |
 | `create_calendar_event` | 手机端 | 创建日程 | `title`、`start_at`，可选 `end_at`（缺省 1 小时）、`location`、`note` |
 | `list_today_schedule` | 手机端 | 查询某天日程/提醒 | `date?`（`YYYY-MM-DD`，缺省今天） |
@@ -160,6 +163,18 @@ SERPER_API_KEY=               # 可选（Google Serper）
 - `auto`：有 Key 的优先（tavily → bocha → serper），都没有就用免 Key 的 Bing RSS
 - 搜索词会先做简化（去掉 `2026年12月29日`、`今天/现在` 等词），因为 Bing RSS 对长句 + 日期效果差
 - 搜索结果是 `{title, url, snippet}`；对 Bing/Serper 还会抓取前 `SEARCH_FETCH_PAGES` 条结果页正文（去标签、1200 字），模型据此回答并在末尾列出参考来源
+
+高德地图 MCP 的配置（`server/.env`）：
+
+```
+AMAP_MCP_KEY=                 # 高德开放平台「Web服务」类型的 Key，留空则不启用地图工具
+# MAP_MCP_URL=                # 可选，默认 https://mcp.amap.com/mcp?key=<AMAP_MCP_KEY>
+```
+
+- 用官方 `@modelcontextprotocol/sdk` 的 `Client` + `StreamableHTTPClientTransport` 连接，懒加载、失败自动重连；工具列表缓存 10 分钟
+- 只暴露 8 个常用工具（`maps_geo`、`maps_text_search`、`maps_around_search`、`maps_direction_driving`、`maps_direction_transit_integrated`、`maps_direction_walking`、`maps_weather`、`maps_schema_navi`），其余高德 MCP 工具不注册，控制每轮 tools Schema 体积
+- 结果截断到 3000 字回填给模型；工具卡片摘要会解析 JSON 生成可读文案（如“地图·地址解析：深圳北站 → 114.02…（龙华区）”“地图·公交路线：4 个方案，全程约 25 公里”）
+- 路线规划由模型自动多步完成：先用 `maps_geo` 把地名转成“经度,纬度”，再调 `maps_direction_*`，需要时再调 `maps_schema_navi` 拿导航 URI（Agent 循环单轮步数上限已调到 8 步）
 
 手机端（`mobile/src/calendar.ts`）的日历策略：
 
@@ -253,7 +268,11 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - 后端直测“今天深圳天气怎么样？”：模型调用 `web_search {"query":"深圳天气"}` → 找到 5 条结果（中国天气网、深圳气象局等）+ 正文摘录 → 回答“深圳今天（12月29日）晴，13～20℃…”并附参考来源，约 2.4s；
   - MuMu 里点“今天深圳天气怎么样”：工具卡片显示“工具调用 · 联网搜索 · 完成 · 搜索「深圳天气」：找到 5 条结果（…）”，回答含天气数据和来源链接（Agent 2 步 · 4.1s）；
   - mock 模式下含“搜索/最新/新闻/天气”等词的输入也会触发 `web_search` 工具调用。
-- **未验证项**：① Docker 镜像构建（本机 Docker daemon 未启动，已用 `docker compose config` 校验配置语法）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测。
+- **高德地图 MCP（真实 DeepSeek + 高德 MCP + 真实 Key，已实际验证）**：
+  - “从深圳北站到宝安机场怎么坐地铁？”：`maps_geo` ×2（深圳北站 → 114.025796,22.608443 龙华区；深圳宝安国际机场 → 113.808156,22.636116 宝安区）→ `maps_direction_transit_integrated`（4 个方案，全程约 25 公里）→ `maps_schema_navi` 生成高德导航链接 → 回答给出换乘方案（约 5.7s，4 步）；
+  - “深圳湾公园附近有什么好吃的？”：`maps_geo` → `maps_around_search`（2 公里内 20 个结果）→ 分类推荐餐厅（约 4.4s，3 步）；
+  - MuMu 里点“从深圳北站到宝安机场怎么坐地铁”：三张工具卡片（地图·地址解析 ×2、地图·公交路线，均“完成”）+ 换乘方案回答 + 高德导航链接（Agent 3 步 · 3.7s）。
+- **未验证项**：① Docker 镜像构建（本机 Docker daemon 未启动，已用 `docker compose config` 校验配置语法）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ `maps_schema_navi` 返回的高德导航 URI（`amapuri://…`）在 MuMu 上没有安装高德 App，未验证唤起效果。
 
 ## 已知限制（Demo 范围）
 
@@ -261,6 +280,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - 工具在手机端执行，因此 **Web 端无法使用日程功能**（会提示到 Android / iOS 上运行）
 - 没有工具确认门禁（写操作直接执行）、无鉴权/限流、CORS 全开
 - 联网搜索默认走 Bing RSS（非官方接口，可能限流或结果质量波动）；生产环境建议在 `server/.env` 配 Tavily / 博查 / Serper 的 Key
+- 高德地图 MCP 依赖 `AMAP_MCP_KEY`（Web 服务 Key）与高德开放平台的免费配额；地图 MCP 是远程服务，受限流/不可用影响时本轮会自动退回不带地图工具的对话；没有接入手机定位（“附近”用 `maps_geo` 解析出的坐标或模型推断的城市）
 - 提醒实现为“系统日历事件 + 到点提醒（alarm）”，依赖系统日历/时钟的通知权限
 - 第三方日历 App 是否显示 Cat 日历里的日程取决于其自身同步机制（例如 Fossify Calendar 使用自己的本地同步库，不实时读 CalendarProvider）
 - 语音输入、分享入口、小组件、长期记忆等未实现

@@ -6,6 +6,7 @@ import { streamSSE } from 'hono/streaming';
 import { resumeRun, startRun } from './agent.js';
 import { config } from './config.js';
 import { provider } from './llm/index.js';
+import { mapEnabled } from './mcp.js';
 import { searchProviderName } from './search.js';
 import type { AgentEvent, ClientToolResult } from './types.js';
 
@@ -25,6 +26,7 @@ app.get('/', (c) =>
     name: 'cat-server',
     llm: provider.name,
     search: searchProviderName,
+    map: mapEnabled ? 'amap-mcp' : 'off',
     endpoints: ['GET /health', 'POST /api/chat', 'POST /api/chat/resume'],
   }),
 );
@@ -35,6 +37,7 @@ app.get('/health', (c) =>
     llm: provider.name,
     mock: provider.name === 'mock',
     search: searchProviderName,
+    map: mapEnabled ? 'amap-mcp' : 'off',
     time: new Date().toISOString(),
   }),
 );
@@ -115,6 +118,6 @@ app.notFound((c) => c.json({ error: 'not found' }, 404));
 
 serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(
-    `Cat server listening on http://${config.host}:${info.port} (llm=${provider.name}, search=${searchProviderName})`,
+    `Cat server listening on http://${config.host}:${info.port} (llm=${provider.name}, search=${searchProviderName}, map=${mapEnabled ? 'amap-mcp' : 'off'})`,
   );
 });
