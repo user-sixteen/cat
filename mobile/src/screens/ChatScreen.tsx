@@ -124,8 +124,11 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const [sending, setSending] = useState(false);
   const sessionIdRef = useRef(`sess_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`);
   const listRef = useRef<FlatList<ChatItem>>(null);
+  /** 用户当前是否在列表底部附近：只有接近底部时才自动滚到底，避免阅读/展开工具卡片时被拽走 */
+  const nearBottomRef = useRef(true);
 
-  const scrollToEnd = useCallback(() => {
+  const scrollToEnd = useCallback((force = false) => {
+    if (!force && !nearBottomRef.current) return;
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
   }, []);
 
@@ -146,6 +149,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
         { id: nextId('u'), role: 'user', text: message, tools: [], status: 'done' },
         { id: assistantId, role: 'assistant', text: '', tools: [], status: 'streaming' },
       ]);
+      nearBottomRef.current = true;
       scrollToEnd();
 
       let toolUsed = false;
@@ -250,7 +254,12 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
         keyExtractor={(it) => it.id}
         style={styles.flex}
         contentContainerStyle={[styles.listContent, items.length === 0 && styles.listContentEmpty]}
-        onContentSizeChange={scrollToEnd}
+        onScroll={(e) => {
+          const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+          const distanceToBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+          nearBottomRef.current = distanceToBottom < 80;
+        }}
+        scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={<EmptyState onPick={(s) => void send(s)} />}
         renderItem={({ item }) => <MessageBubble item={item} />}
