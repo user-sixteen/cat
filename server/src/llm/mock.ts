@@ -194,12 +194,13 @@ export const mockProvider: LLMProvider = {
       return;
     }
 
+    // 联网搜索开启时：任何非日程文本都先走一次 web_search（与线上“必须调用”的规则一致）
+    if (hasWebSearch) {
+      yield toolCall('web_search', { query: text });
+      return;
+    }
     if (/(搜索|搜一下|搜搜|查一下|查查|最新|新闻|天气|股价|比分|热搜|联网)/.test(text)) {
-      if (hasWebSearch) {
-        yield toolCall('web_search', { query: text });
-      } else {
-        yield* streamText('（离线演示模式）联网搜索已关闭，点击输入框下方的「联网搜索」按钮开启后再试。');
-      }
+      yield* streamText('（离线演示模式）联网搜索已关闭，点击输入框下方的「联网搜索」按钮开启后再试。');
       return;
     }
 

@@ -34,9 +34,13 @@ export type LLMEvent =
   | { type: 'tool_calls'; toolCalls: ToolCall[] }
   | { type: 'usage'; usage: Usage };
 
+export type ToolChoice = 'auto' | 'none' | 'required' | { type: 'function'; function: { name: string } };
+
 export interface LLMRequest {
   messages: ChatMessage[];
   tools: ToolDef[];
+  /** 透传给模型的 tool_choice（默认 auto）；联网搜索开启时首步会强制指定 web_search */
+  toolChoice?: ToolChoice;
   signal?: AbortSignal;
 }
 

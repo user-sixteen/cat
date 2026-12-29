@@ -18,23 +18,36 @@ interface StreamChunk {
 export const deepseekProvider: LLMProvider = {
   name: `deepseek:${config.deepseekModel}`,
 
-  async *streamChat({ messages, tools, signal }: LLMRequest): AsyncGenerator<LLMEvent> {
-    const res = await fetch(`${config.deepseekBaseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.deepseekApiKey}`,
-      },
-      body: JSON.stringify({
-        model: config.deepseekModel,
-        messages,
-        tools,
-        tool_choice: 'auto',
-        stream: true,
-        stream_options: { include_usage: true },
-      }),
-      signal,
-    });
+  async *streamChat({ messages, tools, signal, toolChoice }: LLMRequest): AsyncGenerator<LLMEvent> {
+    const doFetch = (choice: unknown) =>
+      fetch(`${config.deepseekBaseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.deepseekApiKey}`,
+        },
+        body: JSON.stringify({
+          model: config.deepseekModel,
+          messages,
+          tools,
+          tool_choice: choice,
+          stream: true,
+          stream_options: { include_usage: true },
+        }),
+        signal,
+      });
+
+    let res = await doFetch(toolChoice ?? 'auto');
+
+    // 强制指定具体工具（tool_choice 为对象）时，若上游不支持这种写法就退回 auto 再试一次
+    if (!res.ok && res.status === 400 && toolChoice && toolChoice !== 'auto') {
+      const detail = await res.text().catch(() => '');
+      if (/tool_choice|tool choice/i.test(detail)) {
+        res = await doFetch('auto');
+      } else {
+        throw new Error(`DeepSeek API 400: ${detail.slice(0, 300)}`);
+      }
+    }
 
     if (!res.ok || !res.body) {
       const detail = await res.text().catch(() => '');
