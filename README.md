@@ -265,7 +265,7 @@ curl http://127.0.0.1:8787/health
 EXPO_PUBLIC_API_BASE=http://<服务器公网IP>:8787
 ```
 
-改完重启 Expo / 重新打包。会话历史保存在服务端内存里（重启清空）；日程数据在手机本地系统日历，不经过服务器。
+改完重启 Expo / 重新打包。会话历史持久化在服务端 `DATA_DIR/sessions`（compose 里是 `cat-data` 卷），长期记忆在 `pgvector` 的 Postgres 卷里，日程数据在手机本地系统日历、不经过服务器。
 
 ### 方式二：有域名 + HTTPS（推荐，需要时）
 
@@ -295,7 +295,10 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 ### 上线前注意
 
 - `server/.env` 绝对不要提交进 git；在 DeepSeek 控制台设额度上限、阿里云费用中心设预算告警；
-- 当前是 demo 配置：无鉴权、无速率限制、CORS 全开、会话存内存——公网长期使用前需要补上；
+- **`server/.env` 的 `KEY=VALUE` 不要带首尾空格或引号**：本地 Node 解析会 trim，但 Docker `--env-file` 按原样注入，带空格会导致容器里 DeepSeek 401 / 高德 Key 失效（本次部署检查已遇到并修正本地 `.env`）；
+- compose 的 `api.environment` 会覆盖 `server/.env` 里的 `DATA_DIR` / `DATABASE_URL` / `EMBEDDING_*`：容器内固定 `DATA_DIR=/data` 并连 compose 的 `pgvector` 与 `ollama`；首次部署后执行 `docker compose exec ollama ollama pull qwen3-embedding:4b`（模型未拉取时事实照常入库但无向量，语义召回自动降级）；
+- 当前是 demo 配置：无鉴权、无速率限制、CORS 全开、挂起的待执行轮次存内存（重启会丢，后续可用 Redis）——公网长期使用前需要补上；
+- 阿里云 2C2G 机器 CPU 跑 `qwen3-embedding:4b` 较慢且占约 2.5GB 内存，建议改用 `qwen3-embedding:0.6b`（639MB，需同时设 `EMBEDDING_DIM=1024` 并重建 `memories` 表/用新数据卷）或升到 4C8G；
 - 国内服务器直连 `https://api.deepseek.com` 即可，无需代理。
 
 ## 本次验证记录
@@ -332,7 +335,8 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - **参考来源折叠块（已实际验证）**：MuMu 里“黎曼猜想”回答末尾自动显示收起的「参考来源 · 5 条  展开 ▼」，点一下展开显示 5 条来源（含可点链接）且按钮变「收起 ▲」，再点收回（截图字节数恢复一致）；
 - **会话持久化（已实际验证）**：服务端发一条消息后 `server/data/sessions/<sessionId>.json` 生成（含 user/assistant 消息与 `at` 时间戳）；**重启后端**后同一 sessionId 追问“我最喜欢的城市是哪里？”仍能答出上一轮说过的“杭州”，文件累计 4 条消息；客户端在 MuMu 上发“今天有什么安排”后 **force-stop Expo Go 再重开**，对话（含工具卡片与回答）从本地恢复；客户端用的 sessionId 与服务端落盘文件一致；
 - **对话记录管理（已实际验证）**：对话页顶部有「对话记录（N）」和「＋ 新对话」按钮。点「＋ 新对话」新建空会话（`对话记录（2）`）；点「对话记录」弹出底部面板：每条对话左侧为勾选框（点方框勾选）、中间是标题与时间/消息数、右侧是操作按钮：当前会话显示浅蓝「当前」标签，其余会话显示蓝色描边「切换」按钮（点击即切到该会话并关闭面板），右上角「全选/取消全选」，勾选后底部红色「删除所选（1）」可点，弹出系统确认框「删除对话」→ 确认后列表只剩 1 条、当前会话变为剩余对话，并调用 `/api/sessions/delete` 把服务端对应 `sess_*.json` 也删掉（实测旧会话文件已消失，新会话文件保留）；旧版单会话 AsyncStorage 数据自动迁移为一条对话记录；
-- **未验证项**：① Docker 镜像构建（本机 Docker daemon 未启动，已用 `docker compose config` 校验配置语法）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（DeepSeek Search API）与模型已有知识，航班实时票价不保证能查到，回答会如实说明，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面。
+- **服务器部署检查（已实际验证）**：`npm run build` 通过；`docker build ./server` 成功（277MB，node:22-alpine）；用真实 `server/.env` 启动容器后 `/health` 返回 `deepseek:deepseek-chat / search deepseek / map amap-mcp / memory pgvector+qwen3-embedding:4b`，真实 `/api/chat` 正常回复，记忆抽取入库、`/api/memory` 与容器内 healthcheck（`wget`）均正常；`docker compose config -q` 通过。容器内访问不到宿主机 127.0.0.1 的 Ollama 时，事实仍入库（无向量）并自动跳过语义召回，聊天不受影响。检查中发现并修复：`server/.env` 的 `DEEPSEEK_API_KEY`、`AMAP_MCP_KEY` 值带首尾空白，导致 Docker `--env-file` 注入后 DeepSeek 返回 401（本地 Node 解析会 trim 所以之前未暴露），已规范化本地 `.env`；
+- **未验证项**：① Docker Compose 整套一键启动（pgvector+ollama+api）与阿里云实机部署、Caddy HTTPS（本机已单独验证镜像构建、容器运行、pgvector 互联与真实聊天；compose 仅校验了 `config`）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（DeepSeek Search API）与模型已有知识，航班实时票价不保证能查到，回答会如实说明，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面。
 
 ## 已知限制（Demo 范围）
 
