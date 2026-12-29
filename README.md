@@ -145,7 +145,7 @@ curl -N -X POST http://localhost:8787/api/chat \
 | 工具 | 执行位置 | 作用 | 参数 |
 |---|---|---|---|
 | `web_search` | 服务端 | 联网搜索，获取实时信息 | `query`（短关键词，如“深圳天气”）、`count?`（1–8，默认 5） |
-| `maps_geo` / `maps_text_search` / `maps_around_search` / `maps_direction_driving` / `maps_direction_transit_integrated` / `maps_direction_walking` / `maps_weather` | 服务端（高德地图 MCP） | 地址解析、地点/周边搜索、驾车/公交/步行路线、天气 | 见高德 MCP 工具 Schema（由 `tools/list` 动态转成 ToolDef） |
+| `maps_geo` / `maps_text_search` / `maps_around_search` / `maps_direction_driving` / `maps_direction_transit_integrated` / `maps_direction_walking` / `maps_direction_bicycling` / `maps_weather` | 服务端（高德地图 MCP） | 地址解析、地点/周边搜索、驾车/公交/步行/骑行路线、天气 | 见高德 MCP 工具 Schema（由 `tools/list` 动态转成 ToolDef） |
 | `create_reminder` | 手机端 | 创建提醒 | `title`、`remind_at`（ISO 8601，带 `+08:00`） |
 | `create_calendar_event` | 手机端 | 创建日程 | `title`、`start_at`，可选 `end_at`（缺省 1 小时）、`location`、`note` |
 | `list_today_schedule` | 手机端 | 查询某天日程/提醒 | `date?`（`YYYY-MM-DD`，缺省今天） |
@@ -175,8 +175,10 @@ AMAP_MCP_KEY=                 # 高德开放平台「Web服务」类型的 Key�
 ```
 
 - 用官方 `@modelcontextprotocol/sdk` 的 `Client` + `StreamableHTTPClientTransport` 连接，懒加载、失败自动重连；工具列表缓存 10 分钟
-- 只暴露 7 个常用工具（`maps_geo`、`maps_text_search`、`maps_around_search`、`maps_direction_driving`、`maps_direction_transit_integrated`、`maps_direction_walking`、`maps_weather`），其余高德 MCP 工具不注册，控制每轮 tools Schema 体积；不暴露 `maps_schema_navi`（它只返回默认驾车的 `amapuri://navi` 链接）
-- **出行方式正确的导航链接**：路线规划工具执行后，服务端根据 `origin/destination` 坐标生成 `amapuri://route/plan/?sourceApplication=cat&slat=..&slon=..&sname=..&dlat=..&dlon=..&dname=..&dev=0&t=<0驾车|1公交|2步行|3骑行>`（`sname/dname` 来自之前 `maps_geo` 解析出的地名，公交还会带 `scity/dcity`），附在该工具结果里让模型原样输出；App 里 `amapuri://` 链接显示为“打开高德地图导航”，点一下唤起高德对应出行方式的路线规划页
+- 只暴露 8 个常用工具（`maps_geo`、`maps_text_search`、`maps_around_search`、`maps_direction_driving`、`maps_direction_transit_integrated`、`maps_direction_walking`、`maps_direction_bicycling`、`maps_weather`），其余高德 MCP 工具不注册，控制每轮 tools Schema 体积；不暴露 `maps_schema_navi`（它只返回默认驾车的 `amapuri://navi` 链接）
+- **按距离推荐路线**（提示词第 9 条）：≤3 公里查步行 + 骑行（可补公交）；3–15 公里查骑行/公交/驾车中合理的 2–3 种；15–100 公里查公交 + 驾车；>100 公里或驾车 >2 小时（跨城/长途）除驾车/公交外必须补充火车/飞机方案（用 `web_search` 查高铁车次/航班，并附高德火车票查询链接）。回答开头给出「推荐方案 + 理由」
+- **出行方式正确的导航链接**：路线规划工具执行后，服务端根据 `origin/destination` 坐标生成 `amapuri://route/plan/?sourceApplication=cat&slat=..&slon=..&sname=..&dlat=..&dlon=..&dname=..&dev=0&t=<0驾车|1公交|2步行|3骑行|4火车>`（`sname/dname` 来自之前 `maps_geo` 解析出的地名，公交还会带 `scity/dcity`），附在该工具结果里让模型原样输出；App 里 `amapuri://` 链接显示为“打开高德地图导航”，点一下唤起高德对应出行方式的路线规划页（`t=4` 打开高德「火车」页，显示 12306 车次与票价；高德没有飞机的直达 URI，飞机方案用 `web_search` 查航班并提示用户在高德路线页切到「飞机」标签）
+- **长途自动附加火车链接**：路线规划工具返回的全程距离 ≥ 100 公里时，服务端会在工具结果里额外追加 `t=4` 的火车票查询链接，并提醒模型补充火车/飞机方案
 - 结果截断到 3000 字回填给模型；工具卡片摘要会解析 JSON 生成可读文案（如“地图·地址解析：深圳北站 → 114.02…（龙华区）”“地图·公交路线：4 个方案，全程约 25 公里”）
 - 路线规划由模型自动多步完成：先用 `maps_geo` 把地名转成“经度,纬度”，再调 `maps_direction_*`（Agent 循环单轮步数上限已调到 8 步）
 
@@ -274,10 +276,11 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - mock 模式下含“搜索/最新/新闻/天气”等词的输入也会触发 `web_search` 工具调用。
 - **高德地图 MCP（真实 DeepSeek + 高德 MCP + 真实 Key，已实际验证）**：
   - “从深圳北站到宝安机场怎么坐地铁？”：`maps_geo` ×2（深圳北站 → 114.025796,22.608443 龙华区；深圳宝安国际机场 → 113.808156,22.636116 宝安区）→ `maps_direction_transit_integrated`（5 个方案，全程约 25 公里）→ 服务端生成 `amapuri://route/plan/?...&sname=深圳北站&dname=深圳宝安国际机场&scity=深圳&dcity=深圳&t=1` → 回答给出换乘方案 + “打开高德地图导航”链接（约 4.5s，3 步）；
+  - 按距离推荐（已实际验证）：短途“从深圳北站到民治地铁站怎么走”（约 2.3km）→ 查步行 + 骑行 + 公交，推荐地铁并给出“地铁/步行/骑行”三种链接（t=1/2/3）；中途“从深圳北站到深圳湾公园怎么走”（约 13km）→ 查公交 + 驾车，推荐地铁并说明步行/骑行不合适（t=1/0）；长途“从深圳北站到北京怎么走”（约 2150km）→ 查公交 + 驾车，服务端自动附 `t=4` 火车票链接，模型用 `web_search` 查 G82 高铁/航班后推荐高铁并补充飞机建议（约 9.4s，4 步）；
   - MuMu 里点“从深圳北站到宝安机场怎么坐地铁” → 点回答末尾的“打开高德地图导航” → 高德地图打开**公共交通**路线规划页（深圳北站 → 深圳宝安国际机场，公共交通 tab，1 小时 10 分，地铁 5 号线换 11 号线）；
   - “深圳湾公园附近有什么好吃的？”：`maps_geo` → `maps_around_search`（2 公里内 20 个结果）→ 分类推荐餐厅（约 4.4s，3 步）；
   - MuMu 里点“从深圳北站到宝安机场怎么坐地铁”：三张工具卡片（地图·地址解析 ×2、地图·公交路线，均“完成”）+ 换乘方案回答 + 高德导航链接（Agent 3 步 · 3.7s）。
-- **未验证项**：① Docker 镜像构建（本机 Docker daemon 未启动，已用 `docker compose config` 校验配置语法）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德导航链接的 `t=1` 公交路线页已在 MuMu 的高德地图上实测，驾车/步行/骑行（`t=0/2/3`）只按同一 URI 规则实现、未逐一实测。
+- **未验证项**：① Docker 镜像构建（本机 Docker daemon 未启动，已用 `docker compose config` 校验配置语法）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车；飞机没有深链；⑥ 长途的火车/航班信息依赖 `web_search`（Bing RSS），航班票价的搜索结果质量一般，回答会如实说明查不到。
 
 ## 已知限制（Demo 范围）
 

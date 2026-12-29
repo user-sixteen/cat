@@ -10,6 +10,7 @@ const EXPOSED_MAP_TOOLS = new Set([
   'maps_direction_driving',
   'maps_direction_transit_integrated',
   'maps_direction_walking',
+  'maps_direction_bicycling',
   'maps_weather',
 ]);
 // 说明：不暴露 maps_schema_navi（它只生成默认驾车的 amapuri://navi 链接）；

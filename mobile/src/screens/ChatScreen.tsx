@@ -47,6 +47,7 @@ const TOOL_LABELS: Record<string, string> = {
   maps_direction_driving: '地图·驾车路线',
   maps_direction_transit_integrated: '地图·公交路线',
   maps_direction_walking: '地图·步行路线',
+  maps_direction_bicycling: '地图·骑行路线',
   maps_weather: '地图·天气查询',
   maps_schema_navi: '地图·导航链接',
 };

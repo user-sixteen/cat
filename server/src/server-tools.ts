@@ -54,10 +54,28 @@ const ROUTE_MODE: Record<string, number> = {
   maps_direction_bicycling: 3,
 };
 
-/** 生成高铁路线规划链接：amapuri://route/plan/?...&t=0/1/2/3（0 驾车 1 公交 2 步行 3 骑行） */
-function buildAmapRouteUri(name: string, args: Record<string, unknown>): string | null {
-  const mode = ROUTE_MODE[name];
-  if (mode === undefined) return null;
+/** 高德路线规划 URI 的 t 值（已实测：0 驾车 1 公交 2 步行 3 骑行 4 火车 5 客车；飞机没有深链） */
+const AMAP_T_TRAIN = 4;
+
+/** 达到这个距离（米）就额外给火车票查询链接，并提示模型补充火车/飞机方案 */
+const LONG_DISTANCE_M = 100_000;
+
+function extractDistanceMeters(text: string): number {
+  try {
+    const j = JSON.parse(text) as {
+      distance?: unknown;
+      route?: { paths?: Array<{ distance?: unknown }> };
+      paths?: Array<{ distance?: unknown }>;
+    };
+    const d = Number(j.distance ?? j.route?.paths?.[0]?.distance ?? j.paths?.[0]?.distance);
+    return Number.isFinite(d) && d > 0 ? d : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** 生成高德路线规划链接：amapuri://route/plan/?...&t=<0 驾车 1 公交 2 步行 3 骑行 4 火车> */
+function buildAmapPlanUri(mode: number, args: Record<string, unknown>): string | null {
   const originKey = coordKey(args.origin);
   const destKey = coordKey(args.destination);
   if (!originKey || !destKey) return null;
@@ -155,7 +173,8 @@ async function executeMapTool(name: string, args: Record<string, unknown>): Prom
       }
     }
 
-    const navLink = buildAmapRouteUri(name, args);
+    const mode = ROUTE_MODE[name];
+    const navLink = mode !== undefined ? buildAmapPlanUri(mode, args) : null;
     const clipped = text.length > 3000 ? `${text.slice(0, 3000)}…（结果已截断）` : text;
     const lines = [
       `地图工具「${label}」(${name}) 返回：`,
@@ -170,11 +189,28 @@ async function executeMapTool(name: string, args: Record<string, unknown>): Prom
         navLink,
       );
     }
+
+    // 长途：额外给火车票查询链接（t=4），并提示模型补充火车/飞机方案
+    let trainLink: string | null = null;
+    const distanceM = mode !== undefined ? extractDistanceMeters(text) : 0;
+    if (distanceM >= LONG_DISTANCE_M) {
+      trainLink = buildAmapPlanUri(AMAP_T_TRAIN, args);
+      const km = (distanceM / 1000).toFixed(0);
+      lines.push(
+        '',
+        `本次路线全程约 ${km} 公里，属于长途出行：除当前的${label}外，请务必补充火车/飞机方案（可用 web_search 查车次/航班，或在还没有查时调用 maps_direction_driving / maps_direction_transit_integrated）。`,
+      );
+      if (trainLink) {
+        lines.push('高德火车票查询链接（t=4，打开高德「火车」页查车次与票价，请原样输出给用户）：', trainLink);
+      }
+      lines.push('飞机：高德没有直达 URI，可用 web_search 查“出发地 到 目的地 机票 航班”给出大致建议，并提示用户可在高德路线规划页切到「飞机」标签。');
+    }
+
     return {
       ok: true,
       summary: summarizeMapResult(name, args, text),
       message: lines.join('\n'),
-      data: { tool: name, args, navLink: navLink ?? undefined },
+      data: { tool: name, args, navLink: navLink ?? undefined, trainLink: trainLink ?? undefined, distanceMeters: distanceM || undefined },
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : '地图工具调用失败';
