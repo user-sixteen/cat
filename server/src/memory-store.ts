@@ -35,7 +35,7 @@ export function memoryStoreStatus(): { enabled: boolean; ready: boolean } {
 
 const VEC_DIM = () => {
   const n = Math.trunc(config.embeddingDim);
-  return Number.isInteger(n) && n > 0 ? n : 2560;
+  return Number.isInteger(n) && n > 0 ? n : 1024;
 };
 
 function vecParam(vec: number[]): string {
@@ -94,6 +94,22 @@ export async function initMemoryStore(): Promise<boolean> {
         embedding halfvec(${dim})
       )
     `);
+    // 已有表的向量维度与当前 EMBEDDING_DIM 不一致时迁移该列（保留文字记忆，旧向量清空，后续写入自动补齐）
+    const colRes = await p.query(
+      `SELECT format_type(a.atttypid, a.atttypmod) AS type
+       FROM pg_attribute a
+       JOIN pg_class c ON c.oid = a.attrelid
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE c.relname = 'memories' AND a.attname = 'embedding'
+         AND n.nspname = current_schema() AND NOT a.attisdropped`,
+    );
+    const existingType = String((colRes.rows[0] as { type?: string } | undefined)?.type ?? '');
+    if (existingType && existingType !== `halfvec(${dim})`) {
+      console.log(`[memory-store] embedding 维度从 ${existingType} 迁移到 halfvec(${dim})（保留记忆文本，旧向量清空）`);
+      await p.query('DROP INDEX IF EXISTS memories_embedding_hnsw');
+      await p.query('ALTER TABLE memories DROP COLUMN embedding');
+      await p.query(`ALTER TABLE memories ADD COLUMN embedding halfvec(${dim})`);
+    }
     await p.query('CREATE INDEX IF NOT EXISTS memories_user_active_idx ON memories (user_id, active)');
     await p.query('CREATE INDEX IF NOT EXISTS memories_embedding_hnsw ON memories USING hnsw (embedding halfvec_cosine_ops)');
     pool = p;

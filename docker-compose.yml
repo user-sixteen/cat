@@ -12,8 +12,8 @@ services:
       # 长期记忆：指向 compose 内的 pgvector 与 ollama 服务（可在根目录 .env 用同名变量覆盖）
       DATABASE_URL: ${DATABASE_URL:-postgres://cat:cat_local_dev@pgvector:5432/cat}
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://ollama:11434}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embedding:4b}
-      EMBEDDING_DIM: ${EMBEDDING_DIM:-2560}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
     volumes:
       - cat-data:/data
     ports:
@@ -24,7 +24,7 @@ services:
       timeout: 5s
       retries: 3
 
-  # 长期记忆：PostgreSQL + pgvector（sql 里用 halfvec(2560) + HNSW）
+  # 长期记忆：PostgreSQL + pgvector（sql 里用 halfvec(1024) + HNSW，维度随 EMBEDDING_DIM）
   pgvector:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
@@ -40,7 +40,7 @@ services:
       timeout: 5s
       retries: 5
 
-  # 本地 embedding 模型（Ollama）；首次启动后拉模型：docker compose exec ollama ollama pull qwen3-embedding:4b
+  # 本地 embedding 模型（Ollama）；首次启动后拉模型：docker compose exec ollama ollama pull qwen3-embedding:0.6b
   ollama:
     image: ollama/ollama:latest
     restart: unless-stopped
