@@ -1,6 +1,6 @@
-# Cat · 手机端个人助理 Agent（Demo）
+# Cat · 手机端个人助理 Agent
 
-聊天 + 日程助手 demo：客户端 **Expo（React Native + TypeScript）**，后端 **Hono + Node（TypeScript）**，模型 **DeepSeek（OpenAI 兼容接口）**，**手写 Agent 循环**。
+手机端个人助理：客户端 **Expo（React Native + TypeScript）**，后端 **Hono + Node（TypeScript）**，模型 **DeepSeek（OpenAI 兼容接口）**，**手写 Agent 循环**。
 
 - **工具分两类执行**：日历工具（`create_reminder`、`create_calendar_event`、`list_today_schedule`）在手机端由 `expo-calendar` 读写**系统日历**（Android CalendarProvider / iOS EventKit）；`web_search` 和高德地图 MCP 工具在服务端执行
 - **联网搜索**：聊天时涉及实时信息（新闻、天气、股价等）会自动调用 `web_search` 检索网上信息并附参考来源。默认使用 **DeepSeek 官方 Search API**（`POST https://api.deepseek.com/v1/tools/search`，复用 `DEEPSEEK_API_KEY`，支持 `ori_question` 搜索意图、`summary` 长摘要、`date/authority/rerank_score` 等字段，按成功请求计费约 ¥0.005/次）；也可在 `.env` 配置 Tavily / 博查 / Serper 作为替代提供方
@@ -323,7 +323,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - `server/.env` 绝对不要提交进 git；在 DeepSeek 控制台设额度上限、阿里云费用中心设预算告警；
 - **`server/.env` 的 `KEY=VALUE` 不要带首尾空格或引号**：本地 Node 解析会 trim，但 Docker `--env-file` 按原样注入，带空格会导致容器里 DeepSeek 401 / 高德 Key 失效（本次部署检查已遇到并修正本地 `.env`）；
 - compose 的 `api.environment` 会覆盖 `server/.env` 里的 `DATA_DIR` / `DATABASE_URL` / `EMBEDDING_*` / `REDIS_URL`：容器内固定 `DATA_DIR=/data` 并连 compose 的 `pgvector` 与 `ollama`；首次部署后执行 `docker compose exec ollama ollama pull qwen3-embedding:0.6b`（模型未拉取时事实照常入库但无向量，语义召回自动降级）；
-- 当前是 demo 配置：无鉴权、限流仅按 `deviceId`（可被改 deviceId 绕过）、CORS 全开、挂起的待执行轮次存内存（重启会丢，后续可用 Redis）——公网长期使用前需要补上；
+- 当前是演示配置：无鉴权、限流仅按 `deviceId`（可被改 deviceId 绕过）、CORS 全开、挂起的待执行轮次存内存（重启会丢，后续可用 Redis）——公网长期使用前需要补上；
 - 默认的 `qwen3-embedding:0.6b`（639MB、1024 维）2C2G CPU 机器也能跑；如需换 `qwen3-embedding:4b`（2.5GB、2560 维）建议 4C8G 或带 GPU，冷加载明显更慢；
 - 国内服务器直连 `https://api.deepseek.com` 即可，无需代理。
 
@@ -373,7 +373,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - **服务器部署检查（已实际验证）**：`npm run build` 通过；`docker build ./server` 成功（277MB，node:22-alpine）；用真实 `server/.env` 启动容器后 `/health` 返回 `deepseek:deepseek-chat / search deepseek / map amap-mcp / memory pgvector+<embedding模型>`（当时为 `qwen3-embedding:4b`，现已切到 `0.6b`），真实 `/api/chat` 正常回复，记忆抽取入库、`/api/memory` 与容器内 healthcheck（`wget`）均正常；`docker compose config -q` 通过。容器内访问不到宿主机 127.0.0.1 的 Ollama 时，事实仍入库（无向量）并自动跳过语义召回，聊天不受影响。检查中发现并修复：`server/.env` 的 `DEEPSEEK_API_KEY`、`AMAP_MCP_KEY` 值带首尾空白，导致 Docker `--env-file` 注入后 DeepSeek 返回 401（本地 Node 解析会 trim 所以之前未暴露），已规范化本地 `.env`；
 - **未验证项**：① Docker Compose 整套一键启动（pgvector+ollama+redis+api）与阿里云实机部署、Caddy HTTPS（Redis 缓存/限流已用本机 Redis 实测，compose 里的 redis 服务仅校验了 `config`）（本机已单独验证镜像构建、容器运行、pgvector 互联与真实聊天；compose 仅校验了 `config`）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（DeepSeek Search API）与模型已有知识，航班实时票价不保证能查到，回答会如实说明，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面。
 
-## 已知限制（Demo 范围）
+## 已知限制
 
 - 会话历史**持久化**：服务端每个会话落盘在 `DATA_DIR/sessions/<sessionId>.json`（Docker 里是 `cat-data` 卷的 `/data/sessions`），每条消息带 `at` 时间戳；长期记忆独立存放在 PostgreSQL 的 `memories` 表（不随会话文件删除，可在 App 记忆面板里删/清空）；发给模型的上下文仍是最近 40 条（`MAX_HISTORY`），落盘最多保留 500 条
 - 客户端（`ChatScreen`）把消息列表和 `sessionId` 存到本地 AsyncStorage（`cat.chat.items.v1` / `cat.chat.sessionId.v1`），重开 App 或热更新后自动恢复对话并接着用同一个 sessionId；本地失效或换设备时会开始新会话（旧服务端文件仍保留在磁盘上）
