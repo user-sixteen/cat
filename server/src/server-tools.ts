@@ -54,8 +54,9 @@ const ROUTE_MODE: Record<string, number> = {
   maps_direction_bicycling: 3,
 };
 
-/** 高德路线规划 URI 的 t 值（已实测：0 驾车 1 公交 2 步行 3 骑行 4 火车 5 客车；飞机没有深链） */
+/** 高德路线规划 URI 的 t 值（已实测：0 驾车 1 公交 2 步行 3 骑行 4 火车 5 客车 6 网约车 7 货车 8 驾车变体 9 驾车避限行 10 飞机 11 摩托车 12 新能源 13 代驾 14 拼车） */
 const AMAP_T_TRAIN = 4;
+const AMAP_T_FLIGHT = 10;
 
 /** 达到这个距离（米）就额外给火车票查询链接，并提示模型补充火车/飞机方案 */
 const LONG_DISTANCE_M = 100_000;
@@ -190,27 +191,38 @@ async function executeMapTool(name: string, args: Record<string, unknown>): Prom
       );
     }
 
-    // 长途：额外给火车票查询链接（t=4），并提示模型补充火车/飞机方案
+    // 长途：额外给火车票（t=4）和飞机票（t=10）查询链接，并提示模型补充火车/飞机方案
     let trainLink: string | null = null;
+    let flightLink: string | null = null;
     const distanceM = mode !== undefined ? extractDistanceMeters(text) : 0;
     if (distanceM >= LONG_DISTANCE_M) {
       trainLink = buildAmapPlanUri(AMAP_T_TRAIN, args);
+      flightLink = buildAmapPlanUri(AMAP_T_FLIGHT, args);
       const km = (distanceM / 1000).toFixed(0);
       lines.push(
         '',
-        `本次路线全程约 ${km} 公里，属于长途出行：除当前的${label}外，请务必补充火车/飞机方案（可用 web_search 查车次/航班，或在还没有查时调用 maps_direction_driving / maps_direction_transit_integrated）。`,
+        `本次路线全程约 ${km} 公里，属于长途出行：除当前的${label}外，请务必补充火车/飞机方案（可用 web_search 查车次/航班补充耗时票价，或在还没有查时调用 maps_direction_driving / maps_direction_transit_integrated）。`,
       );
       if (trainLink) {
         lines.push('高德火车票查询链接（t=4，打开高德「火车」页查车次与票价，请原样输出给用户）：', trainLink);
       }
-      lines.push('飞机：高德没有直达 URI，可用 web_search 查“出发地 到 目的地 机票 航班”给出大致建议，并提示用户可在高德路线规划页切到「飞机」标签。');
+      if (flightLink) {
+        lines.push('高德飞机票查询链接（t=10，打开高德「飞机」页查航班与票价，请原样输出给用户）：', flightLink);
+      }
     }
 
     return {
       ok: true,
       summary: summarizeMapResult(name, args, text),
       message: lines.join('\n'),
-      data: { tool: name, args, navLink: navLink ?? undefined, trainLink: trainLink ?? undefined, distanceMeters: distanceM || undefined },
+      data: {
+        tool: name,
+        args,
+        navLink: navLink ?? undefined,
+        trainLink: trainLink ?? undefined,
+        flightLink: flightLink ?? undefined,
+        distanceMeters: distanceM || undefined,
+      },
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : '地图工具调用失败';
