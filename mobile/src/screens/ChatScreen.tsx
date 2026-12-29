@@ -326,9 +326,7 @@ function MessageBubble({ item }: { item: ChatItem }) {
   return (
     <View style={[styles.row, styles.rowAssistant]}>
       <View style={styles.assistantBubble}>
-        {item.tools.map((t) => (
-          <ToolCard key={t.id} step={t} />
-        ))}
+        <ToolGroup tools={item.tools} />
         {item.text.length > 0 && (
           <Text style={[styles.assistantText, item.status === 'error' && styles.errorText]}>
             {renderInline(item.text)}
@@ -352,6 +350,63 @@ function MessageBubble({ item }: { item: ChatItem }) {
           </Text>
         )}
       </View>
+    </View>
+  );
+}
+
+function summarizeToolNames(tools: ToolStep[]): string {
+  const counts = new Map<string, number>();
+  for (const t of tools) {
+    const label = TOOL_LABELS[t.name] ?? t.name;
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts.entries()].map(([label, n]) => (n > 1 ? `${label}×${n}` : label)).join('、');
+}
+
+/** 多个工具调用合成一个折叠组：执行中自动展开，完成后收起成一行；单个工具保持原样 */
+function ToolGroup({ tools }: { tools: ToolStep[] }) {
+  const [expanded, setExpanded] = useState(false);
+  if (tools.length === 0) return null;
+  if (tools.length === 1) return <ToolCard step={tools[0]} />;
+
+  const running = tools.some((t) => t.ok === undefined);
+  const failed = tools.filter((t) => t.ok === false).length;
+  const stateText = running ? '执行中…' : failed > 0 ? `${tools.length - failed} 完成 · ${failed} 失败` : '全部完成';
+  const showDetail = running || expanded;
+
+  return (
+    <View style={styles.toolGroup}>
+      <Pressable
+        style={({ pressed }) => [styles.toolGroupHeader, pressed && styles.pressed]}
+        onPress={() => {
+          if (!running) setExpanded((v) => !v);
+        }}
+        disabled={running}
+      >
+        <View style={styles.toolGroupHeaderLeft}>
+          <Text style={styles.toolGroupTitle}>
+            工具调用 · {tools.length} 个 {running ? '' : expanded ? '▴' : '▾'}
+          </Text>
+          <Text style={styles.toolGroupSub} numberOfLines={1}>
+            {summarizeToolNames(tools)}
+          </Text>
+        </View>
+        <Text
+          style={[
+            styles.toolState,
+            running ? styles.toolPending : failed > 0 ? styles.toolFail : styles.toolOk,
+          ]}
+        >
+          {stateText}
+        </Text>
+      </Pressable>
+      {showDetail && (
+        <View style={styles.toolGroupBody}>
+          {tools.map((t) => (
+            <ToolCard key={t.id} step={t} />
+          ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -435,6 +490,32 @@ const styles = StyleSheet.create({
   waitingText: { fontSize: 13, color: colors.subtext },
   metaText: { fontSize: 11, color: colors.faint },
 
+  toolGroup: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    backgroundColor: colors.toolBg,
+    overflow: 'hidden',
+  },
+  toolGroupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  toolGroupHeaderLeft: { flex: 1, gap: 2 },
+  toolGroupTitle: { fontSize: 12, fontWeight: '600', color: colors.text },
+  toolGroupSub: { fontSize: 11, color: colors.subtext },
+  toolGroupBody: {
+    gap: 6,
+    marginLeft: 12,
+    marginRight: 8,
+    marginBottom: 8,
+    paddingLeft: 10,
+    borderLeftWidth: 2,
+    borderLeftColor: colors.border,
+  },
   toolCard: {
     backgroundColor: colors.toolBg,
     borderWidth: 1,
