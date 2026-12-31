@@ -491,6 +491,30 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
       />
 
       <View style={styles.inputBar}>
+        <View style={styles.toggleRow}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.searchToggle,
+              webSearchOn && styles.searchToggleOn,
+              pressed && styles.pressed,
+            ]}
+            onPress={() => setWebSearchOn((v) => !v)}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: webSearchOn }}
+          >
+            <Text style={[styles.searchToggleText, webSearchOn && styles.searchToggleTextOn]}>
+              🌐 联网搜索{webSearchOn ? '（开启）' : '（关闭）'}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.searchToggle, pressed && styles.pressed]}
+            onPress={openMemory}
+            accessibilityRole="button"
+            accessibilityLabel="长期记忆"
+          >
+            <Text style={styles.searchToggleText}>🧠 长期记忆</Text>
+          </Pressable>
+        </View>
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
@@ -518,30 +542,6 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
             ) : (
               <Text style={styles.sendText}>发送</Text>
             )}
-          </Pressable>
-        </View>
-        <View style={styles.toggleRow}>
-          <Pressable
-            style={({ pressed }) => [
-              styles.searchToggle,
-              webSearchOn && styles.searchToggleOn,
-              pressed && styles.pressed,
-            ]}
-            onPress={() => setWebSearchOn((v) => !v)}
-            accessibilityRole="switch"
-            accessibilityState={{ checked: webSearchOn }}
-          >
-            <Text style={[styles.searchToggleText, webSearchOn && styles.searchToggleTextOn]}>
-              🌐 联网搜索{webSearchOn ? '（开启）' : '（关闭）'}
-            </Text>
-          </Pressable>
-          <Pressable
-            style={({ pressed }) => [styles.searchToggle, pressed && styles.pressed]}
-            onPress={openMemory}
-            accessibilityRole="button"
-            accessibilityLabel="长期记忆"
-          >
-            <Text style={styles.searchToggleText}>🧠 长期记忆</Text>
           </Pressable>
         </View>
       </View>
