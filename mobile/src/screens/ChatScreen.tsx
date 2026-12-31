@@ -1,3 +1,4 @@
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -610,7 +611,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
               {sending ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
-                <Text style={styles.sendText}>发送</Text>
+                <Ionicons name="arrow-up" size={22} color="#FFFFFF" />
               )}
             </Pressable>
             <Pressable
@@ -619,7 +620,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
               accessibilityRole="button"
               accessibilityLabel="切换到语音输入"
             >
-              <Text style={styles.modeBtnText}>🎤</Text>
+              <Ionicons name="volume-medium-outline" size={22} color={colors.text} />
             </Pressable>
           </View>
         ) : (
@@ -647,7 +648,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
               accessibilityRole="button"
               accessibilityLabel="切换到文字输入"
             >
-              <Text style={styles.modeBtnText}>⌨️</Text>
+              <MaterialCommunityIcons name="keyboard-outline" size={24} color={colors.text} />
             </Pressable>
           </View>
         )}
@@ -1264,27 +1265,24 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   sendBtn: {
-    minWidth: 64,
+    width: 42,
     height: 42,
-    borderRadius: 14,
+    borderRadius: 21,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
   },
   sendBtnDisabled: { backgroundColor: '#A9BEEB' },
-  sendText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
   modeBtn: {
     width: 42,
     height: 42,
     borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.bg,
-    borderWidth: 1,
-    borderColor: colors.border,
+    backgroundColor: colors.card,
+    borderWidth: 1.5,
+    borderColor: '#D1D5DB',
   },
-  modeBtnText: { fontSize: 18 },
   holdBtn: {
     flex: 1,
     height: 42,
