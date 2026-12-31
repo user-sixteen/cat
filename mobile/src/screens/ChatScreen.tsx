@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   FlatList,
   KeyboardAvoidingView,
   Linking,
@@ -14,6 +15,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { deleteMemories, deleteServerSessions, fetchMemories, resumeChat, streamChat, type ClientToolResult, type MemoryItem, type ServerEvent, type ToolCallInfo } from '../api';
@@ -141,7 +143,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const [sending, setSending] = useState(false);
   const [webSearchOn, setWebSearchOn] = useState(true);
   const [hydrated, setHydrated] = useState(false);
-  const [historyVisible, setHistoryVisible] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [memoryVisible, setMemoryVisible] = useState(false);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
@@ -160,6 +162,9 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const pendingStartRef = useRef<Promise<boolean> | null>(null);
   const recordingStartedRef = useRef(false);
   const voiceRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const { width: winWidth } = useWindowDimensions();
+  const drawerWidth = Math.min(320, Math.round(winWidth * 0.82));
+  const drawerAnim = useRef(new Animated.Value(0)).current;
   const listRef = useRef<FlatList<ChatItem>>(null);
   /** 用户当前是否在列表底部附近：只有接近底部时才自动滚到底，避免阅读/展开工具卡片时被拽走 */
   const nearBottomRef = useRef(true);
@@ -216,23 +221,38 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
     );
   }, []);
 
+  const openDrawer = useCallback(() => {
+    drawerAnim.setValue(0);
+    setDrawerOpen(true);
+    Animated.timing(drawerAnim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+  }, [drawerAnim]);
+
+  const closeDrawer = useCallback(() => {
+    Animated.timing(drawerAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start(({ finished }) => {
+      if (finished) setDrawerOpen(false);
+    });
+  }, [drawerAnim]);
+
   const startNewConversation = useCallback(() => {
     const conv = makeConversation();
     activeIdRef.current = conv.id;
     setConversations((prev) => [conv, ...prev]);
     setActiveId(conv.id);
-    setHistoryVisible(false);
+    closeDrawer();
     setSelectedIds(new Set());
     nearBottomRef.current = true;
-  }, []);
+  }, [closeDrawer]);
 
-  const openConversation = useCallback((id: string) => {
-    activeIdRef.current = id;
-    setActiveId(id);
-    setHistoryVisible(false);
-    setSelectedIds(new Set());
-    nearBottomRef.current = true;
-  }, []);
+  const openConversation = useCallback(
+    (id: string) => {
+      activeIdRef.current = id;
+      setActiveId(id);
+      closeDrawer();
+      setSelectedIds(new Set());
+      nearBottomRef.current = true;
+    },
+    [closeDrawer],
+  );
 
   const toggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -301,6 +321,11 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
     setMemoryVisible(true);
     void loadMemories();
   }, [loadMemories]);
+
+  const openMemoryFromDrawer = useCallback(() => {
+    closeDrawer();
+    setTimeout(() => openMemory(), 220);
+  }, [closeDrawer, openMemory]);
 
   const removeMemory = useCallback((id: string) => {
     Alert.alert('删除记忆', '确定删除这条长期记忆吗？删除后模型不会再记得它。', [
@@ -631,13 +656,12 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
     >
       <View style={styles.chatToolbar}>
         <Pressable
-          style={({ pressed }) => [styles.toolbarBtn, pressed && styles.pressed]}
-          onPress={() => {
-            setSelectedIds(new Set());
-            setHistoryVisible(true);
-          }}
+          style={({ pressed }) => [styles.toolbarIconBtn, pressed && styles.pressed]}
+          onPress={openDrawer}
+          accessibilityRole="button"
+          accessibilityLabel="打开侧栏（对话记录与长期记忆）"
         >
-          <Text style={styles.toolbarBtnText}>对话记录（{conversations.length}）</Text>
+          <Ionicons name="menu" size={20} color={colors.text} />
         </Pressable>
         <Pressable
           style={({ pressed }) => [styles.toolbarBtn, pressed && styles.pressed]}
@@ -678,14 +702,6 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
             <Text style={[styles.searchToggleText, webSearchOn && styles.searchToggleTextOn]}>
               🌐 联网搜索{webSearchOn ? '（开启）' : '（关闭）'}
             </Text>
-          </Pressable>
-          <Pressable
-            style={({ pressed }) => [styles.searchToggle, pressed && styles.pressed]}
-            onPress={openMemory}
-            accessibilityRole="button"
-            accessibilityLabel="长期记忆"
-          >
-            <Text style={styles.searchToggleText}>🧠 长期记忆</Text>
           </Pressable>
         </View>
         {inputMode === 'text' ? (
@@ -758,32 +774,55 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
         {voiceHint ? <Text style={styles.voiceHint}>{voiceHint}</Text> : null}
       </View>
 
-      <Modal
-        visible={historyVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setHistoryVisible(false)}
-      >
-        <View style={styles.modalMask}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>对话记录</Text>
-              <Pressable onPress={() => setHistoryVisible(false)} hitSlop={8}>
-                <Text style={styles.modalClose}>关闭</Text>
+      <Modal visible={drawerOpen} transparent animationType="none" statusBarTranslucent onRequestClose={closeDrawer}>
+        <View style={styles.drawerRoot}>
+          <Pressable style={styles.drawerMask} onPress={closeDrawer} />
+          <Animated.View
+            style={[
+              styles.drawerPanel,
+              {
+                width: drawerWidth,
+                transform: [
+                  {
+                    translateX: drawerAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-drawerWidth, 0],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <View style={styles.drawerHeader}>
+              <Text style={styles.drawerTitle}>对话记录（{conversations.length}）</Text>
+              <Pressable
+                onPress={closeDrawer}
+                hitSlop={8}
+                style={({ pressed }) => [styles.drawerCollapseBtn, pressed && styles.pressed]}
+              >
+                <Ionicons name="chevron-back" size={15} color={colors.subtext} />
+                <Text style={styles.modalClose}>收起</Text>
               </Pressable>
             </View>
-            <View style={styles.modalToolbar}>
+            <Pressable
+              style={({ pressed }) => [styles.drawerNewBtn, pressed && styles.pressed]}
+              onPress={startNewConversation}
+            >
+              <Ionicons name="add" size={18} color={colors.primary} />
+              <Text style={styles.drawerNewBtnText}>新对话</Text>
+            </Pressable>
+            <View style={styles.drawerToolbar}>
               <Pressable onPress={toggleSelectAll} hitSlop={8}>
                 <Text style={styles.modalAction}>
                   {selectedIds.size === conversations.length ? '取消全选' : '全选'}
                 </Text>
               </Pressable>
-              <Text style={styles.modalHint}>点左侧方框勾选，点右侧「切换」换对话</Text>
+              <Text style={styles.modalHint}>勾选后可删除</Text>
             </View>
             <FlatList
               data={conversations}
               keyExtractor={(c) => c.id}
-              style={styles.modalList}
+              style={styles.drawerList}
               ListEmptyComponent={<Text style={styles.modalEmpty}>还没有对话记录</Text>}
               renderItem={({ item }) => {
                 const checked = selectedIds.has(item.id);
@@ -835,7 +874,16 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
                 </Text>
               </Pressable>
             </View>
-          </View>
+            <Pressable
+              style={({ pressed }) => [styles.drawerMemoryRow, pressed && styles.pressed]}
+              onPress={openMemoryFromDrawer}
+              accessibilityRole="button"
+              accessibilityLabel="长期记忆"
+            >
+              <Text style={styles.drawerMemoryText}>🧠 长期记忆</Text>
+              <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+            </Pressable>
+          </Animated.View>
         </View>
       </Modal>
 
@@ -1241,6 +1289,16 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     gap: 8,
   },
+  toolbarIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
   toolbarBtn: {
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -1250,6 +1308,67 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   toolbarBtnText: { fontSize: 12, fontWeight: '600', color: colors.text },
+  drawerRoot: { flex: 1, flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.35)' },
+  drawerMask: { flex: 1 },
+  drawerPanel: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: colors.card,
+    borderTopRightRadius: 16,
+    borderBottomRightRadius: 16,
+    paddingTop: 44,
+    paddingBottom: 16,
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    shadowOffset: { width: 2, height: 0 },
+  },
+  drawerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    marginBottom: 10,
+  },
+  drawerTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
+  drawerCollapseBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 4, paddingHorizontal: 4 },
+  drawerNewBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    marginHorizontal: 14,
+    marginBottom: 10,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: colors.primarySoft,
+  },
+  drawerNewBtnText: { fontSize: 14, fontWeight: '700', color: colors.primary },
+  drawerToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  drawerList: { flex: 1, paddingHorizontal: 4 },
+  drawerMemoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: 14,
+    marginTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: colors.bg,
+  },
+  drawerMemoryText: { fontSize: 14, fontWeight: '600', color: colors.text },
 
   modalMask: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
   modalSheet: {
