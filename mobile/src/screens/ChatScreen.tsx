@@ -825,9 +825,21 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
             ]}
           >
             {!selectMode && recordsCollapsed ? (
-              <View style={styles.drawerCollapsedRow}>
+              <>
+                <View style={styles.drawerCollapsedBar}>
+                  <Pressable
+                    onPress={closeDrawer}
+                    hitSlop={10}
+                    style={({ pressed }) => [styles.drawerCollapseIconBtn, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel="收起侧栏"
+                  >
+                    <View style={styles.collapseLineLong} />
+                    <View style={styles.collapseLineShort} />
+                  </Pressable>
+                </View>
                 <Pressable
-                  style={({ pressed }) => [styles.drawerCard, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.drawerCollapsedCard, pressed && styles.pressed]}
                   onPress={() => setRecordsCollapsed(false)}
                   accessibilityRole="button"
                   accessibilityLabel="展开对话记录"
@@ -835,17 +847,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
                   <Text style={styles.drawerMemoryText}>对话记录（{conversations.length}）</Text>
                   <Ionicons name="chevron-down" size={18} color={colors.faint} />
                 </Pressable>
-                <Pressable
-                  onPress={closeDrawer}
-                  hitSlop={10}
-                  style={({ pressed }) => [styles.drawerCollapseIconBtn, pressed && styles.pressed]}
-                  accessibilityRole="button"
-                  accessibilityLabel="收起侧栏"
-                >
-                  <View style={styles.collapseLineLong} />
-                  <View style={styles.collapseLineShort} />
-                </Pressable>
-              </View>
+              </>
             ) : (
               <View style={styles.drawerHeader}>
                 <Pressable
@@ -1490,18 +1492,18 @@ const styles = StyleSheet.create({
   drawerTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
   drawerCollapseBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 4, paddingHorizontal: 4 },
   drawerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  drawerCollapsedRow: {
+  drawerCollapsedBar: {
     flexDirection: 'row',
+    justifyContent: 'flex-end',
     alignItems: 'center',
-    paddingLeft: 14,
-    paddingRight: 16,
+    minHeight: 44,
+    paddingHorizontal: 12,
   },
-  drawerCard: {
-    flex: 1,
+  drawerCollapsedCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginRight: 8,
+    marginHorizontal: 14,
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderRadius: 12,
