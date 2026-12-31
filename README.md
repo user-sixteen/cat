@@ -359,9 +359,9 @@ EXPO_PUBLIC_API_BASE=https://api.example.com
 ```bash
 docker compose ps                # 查看状态
 docker compose logs -f api       # 查看日志
-docker compose up -d --build     # 改代码后重新构建（或先 git pull；只改了镜像可用 --no-build）
-docker compose down              # 停止并删除容器（
-# -v 会连数据卷一起删，慎用）
+docker compose restart api       # 只重启 api（改了 .env 后）
+docker compose up -d --build     # 改代码后重新构建（或先 git pull；只更新镜像可用 --no-build）
+docker compose down              # 停止并删除容器（数据卷保留；加 -v 会连数据卷一起删，慎用）
 ```
 
 ### 上线前注意
