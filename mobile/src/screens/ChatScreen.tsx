@@ -858,7 +858,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
                     accessibilityRole="button"
                     accessibilityLabel="展开对话记录"
                   >
-                    <Text style={styles.drawerMemoryText}>对话记录（{conversations.length}）</Text>
+                    <Text style={styles.drawerMemoryText}>对话记录</Text>
                     <Ionicons name="chevron-down" size={18} color={colors.faint} />
                   </Pressable>
                 ) : (
@@ -868,7 +868,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
                     accessibilityRole="button"
                     accessibilityLabel="收起对话记录"
                   >
-                    <Text style={styles.drawerMemoryText}>对话记录（{conversations.length}）</Text>
+                    <Text style={styles.drawerMemoryText}>对话记录</Text>
                     <Ionicons name="chevron-up" size={18} color={colors.faint} />
                   </Pressable>
                 )}
