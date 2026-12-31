@@ -16,6 +16,19 @@
 - 没配 `DEEPSEEK_API_KEY` 时自动进入**离线 mock 模式**，不花钱也能把整条链路跑通
 - 已内置阿里云 Docker 部署（Dockerfile + docker-compose + Caddy HTTPS）
 
+## 一、功能截图
+
+以下为 MuMu 模拟器（Expo Go）实际运行截图，后端部署在阿里云轻量服务器（api + pgvector + redis），模型/向量/语音识别均走云端（DeepSeek / qwen3.7-text-embedding-flash / qwen3-asr-flash）。
+
+<table>
+<tr><td align="center"><img src="docs/screenshots/01-welcome.png" width="280" /><br/><sub>欢迎页：每日一句 + 建议按钮（联网搜索开启）</sub></td><td align="center"><img src="docs/screenshots/02-chat-weather.png" width="280" /><br/><sub>聊天问答：工具调用折叠组 + 流式回答 + 参考来源折叠</sub></td></tr>
+<tr><td align="center"><img src="docs/screenshots/03-sources-expanded.png" width="280" /><br/><sub>参考来源展开：来源链接可点、「收起 ▲」、Agent 步数/耗时</sub></td><td align="center"><img src="docs/screenshots/04-tools-expanded.png" width="280" /><br/><sub>工具调用组展开：联网搜索 + 地图·天气查询明细卡片</sub></td></tr>
+<tr><td align="center"><img src="docs/screenshots/05-chat-memory.png" width="280" /><br/><sub>长期记忆生效：问“我下个月什么计划”结合记忆提到日本大阪旅行</sub></td><td align="center"><img src="docs/screenshots/06-drawer-collapsed.png" width="280" /><br/><sub>左侧栏默认收起：「对话记录 ⌄」+「🧠 长期记忆 ›」两张卡片</sub></td></tr>
+<tr><td align="center"><img src="docs/screenshots/07-drawer-expanded.png" width="280" /><br/><sub>左侧栏展开：搜索框、选择按钮、会话列表（当前/切换）</sub></td><td align="center"><img src="docs/screenshots/08-select-mode.png" width="280" /><br/><sub>选择对话模式：勾选后底部「删除（1）」变红、可全选</sub></td></tr>
+<tr><td align="center"><img src="docs/screenshots/09-search.png" width="280" /><br/><sub>搜索对话内容：无结果空态「没有找到相关对话」+ 清除按钮</sub></td><td align="center"><img src="docs/screenshots/10-memory-panel.png" width="280" /><br/><sub>长期记忆面板：4 条记忆 + 逐条删除 + 清空全部</sub></td></tr>
+<tr><td align="center"><img src="docs/screenshots/11-voice-mode.png" width="280" /><br/><sub>语音输入：按住 说话 + 键盘切换按钮（expo-audio 录音）</sub></td><td align="center"><img src="docs/screenshots/12-schedule.png" width="280" /><br/><sub>日程页：来自系统日历（12月29日 15:00–18:00 和王总开会，可删除）</sub></td></tr>
+</table>
+
 ## 目录结构
 
 ```
