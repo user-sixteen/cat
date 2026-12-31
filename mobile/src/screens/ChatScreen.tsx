@@ -823,38 +823,17 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
               },
             ]}
           >
-            <View style={styles.drawerHeader}>
-              <Pressable
-                style={({ pressed }) => [styles.drawerTitleRow, pressed && styles.pressed]}
-                onPress={() => {
-                  if (!selectMode) setRecordsCollapsed((v) => !v);
-                }}
-                disabled={selectMode}
-                accessibilityRole="button"
-                accessibilityLabel={recordsCollapsed ? '展开对话记录' : '收起对话记录'}
-              >
-                <Text style={styles.drawerTitle}>
-                  {selectMode ? '选择对话' : `对话记录（${conversations.length}）`}
-                </Text>
-                {!selectMode && (
-                  <Ionicons
-                    name={recordsCollapsed ? 'chevron-down' : 'chevron-up'}
-                    size={16}
-                    color={colors.subtext}
-                  />
-                )}
-              </Pressable>
-              {selectMode ? (
+            {!selectMode && recordsCollapsed ? (
+              <View style={styles.drawerCollapsedRow}>
                 <Pressable
-                  onPress={exitSelectMode}
-                  hitSlop={8}
-                  style={({ pressed }) => [styles.drawerCloseIconBtn, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.drawerCard, pressed && styles.pressed]}
+                  onPress={() => setRecordsCollapsed(false)}
                   accessibilityRole="button"
-                  accessibilityLabel="退出选择"
+                  accessibilityLabel="展开对话记录"
                 >
-                  <Ionicons name="close" size={18} color={colors.text} />
+                  <Text style={styles.drawerMemoryText}>对话记录（{conversations.length}）</Text>
+                  <Ionicons name="chevron-down" size={18} color={colors.faint} />
                 </Pressable>
-              ) : (
                 <Pressable
                   onPress={closeDrawer}
                   hitSlop={10}
@@ -865,8 +844,47 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
                   <View style={styles.collapseLineLong} />
                   <View style={styles.collapseLineShort} />
                 </Pressable>
-              )}
-            </View>
+              </View>
+            ) : (
+              <View style={styles.drawerHeader}>
+                <Pressable
+                  style={({ pressed }) => [styles.drawerTitleRow, pressed && styles.pressed]}
+                  onPress={() => {
+                    if (!selectMode) setRecordsCollapsed((v) => !v);
+                  }}
+                  disabled={selectMode}
+                  accessibilityRole="button"
+                  accessibilityLabel="收起对话记录"
+                >
+                  <Text style={styles.drawerTitle}>
+                    {selectMode ? '选择对话' : `对话记录（${conversations.length}）`}
+                  </Text>
+                  {!selectMode && <Ionicons name="chevron-up" size={16} color={colors.subtext} />}
+                </Pressable>
+                {selectMode ? (
+                  <Pressable
+                    onPress={exitSelectMode}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.drawerCloseIconBtn, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel="退出选择"
+                  >
+                    <Ionicons name="close" size={18} color={colors.text} />
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={closeDrawer}
+                    hitSlop={10}
+                    style={({ pressed }) => [styles.drawerCollapseIconBtn, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel="收起侧栏"
+                  >
+                    <View style={styles.collapseLineLong} />
+                    <View style={styles.collapseLineShort} />
+                  </Pressable>
+                )}
+              </View>
+            )}
 
             {!recordsCollapsed && !selectMode && (
               <View style={styles.drawerSearchBox}>
@@ -1471,6 +1489,23 @@ const styles = StyleSheet.create({
   drawerTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
   drawerCollapseBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 4, paddingHorizontal: 4 },
   drawerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  drawerCollapsedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 14,
+    paddingRight: 16,
+  },
+  drawerCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginRight: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: colors.bg,
+  },
   drawerCollapseIconBtn: {
     paddingHorizontal: 8,
     paddingVertical: 6,
