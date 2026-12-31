@@ -824,7 +824,20 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
               },
             ]}
           >
-            {!selectMode && recordsCollapsed ? (
+            {selectMode ? (
+              <View style={styles.drawerHeader}>
+                <Text style={styles.drawerTitle}>选择对话</Text>
+                <Pressable
+                  onPress={exitSelectMode}
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.drawerCloseIconBtn, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="退出选择"
+                >
+                  <Ionicons name="close" size={18} color={colors.text} />
+                </Pressable>
+              </View>
+            ) : (
               <>
                 <View style={styles.drawerCollapsedBar}>
                   <Pressable
@@ -838,55 +851,28 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
                     <View style={styles.collapseLineShort} />
                   </Pressable>
                 </View>
-                <Pressable
-                  style={({ pressed }) => [styles.drawerCollapsedCard, pressed && styles.pressed]}
-                  onPress={() => setRecordsCollapsed(false)}
-                  accessibilityRole="button"
-                  accessibilityLabel="展开对话记录"
-                >
-                  <Text style={styles.drawerMemoryText}>对话记录（{conversations.length}）</Text>
-                  <Ionicons name="chevron-down" size={18} color={colors.faint} />
-                </Pressable>
-              </>
-            ) : (
-              <View style={styles.drawerHeader}>
-                <Pressable
-                  style={({ pressed }) => [styles.drawerTitleRow, pressed && styles.pressed]}
-                  onPress={() => {
-                    if (!selectMode) setRecordsCollapsed((v) => !v);
-                  }}
-                  disabled={selectMode}
-                  accessibilityRole="button"
-                  accessibilityLabel="收起对话记录"
-                >
-                  <Text style={styles.drawerTitle}>
-                    {selectMode ? '选择对话' : `对话记录（${conversations.length}）`}
-                  </Text>
-                  {!selectMode && <Ionicons name="chevron-up" size={16} color={colors.subtext} />}
-                </Pressable>
-                {selectMode ? (
+                {recordsCollapsed ? (
                   <Pressable
-                    onPress={exitSelectMode}
-                    hitSlop={8}
-                    style={({ pressed }) => [styles.drawerCloseIconBtn, pressed && styles.pressed]}
+                    style={({ pressed }) => [styles.drawerCollapsedCard, pressed && styles.pressed]}
+                    onPress={() => setRecordsCollapsed(false)}
                     accessibilityRole="button"
-                    accessibilityLabel="退出选择"
+                    accessibilityLabel="展开对话记录"
                   >
-                    <Ionicons name="close" size={18} color={colors.text} />
+                    <Text style={styles.drawerMemoryText}>对话记录（{conversations.length}）</Text>
+                    <Ionicons name="chevron-down" size={18} color={colors.faint} />
                   </Pressable>
                 ) : (
                   <Pressable
-                    onPress={closeDrawer}
-                    hitSlop={10}
-                    style={({ pressed }) => [styles.drawerCollapseIconBtn, pressed && styles.pressed]}
+                    style={({ pressed }) => [styles.drawerExpandedTitleRow, pressed && styles.pressed]}
+                    onPress={() => setRecordsCollapsed(true)}
                     accessibilityRole="button"
-                    accessibilityLabel="收起侧栏"
+                    accessibilityLabel="收起对话记录"
                   >
-                    <View style={styles.collapseLineLong} />
-                    <View style={styles.collapseLineShort} />
+                    <Text style={styles.drawerTitle}>对话记录（{conversations.length}）</Text>
+                    <Ionicons name="chevron-up" size={16} color={colors.subtext} />
                   </Pressable>
                 )}
-              </View>
+              </>
             )}
 
             {!recordsCollapsed && !selectMode && (
@@ -1492,6 +1478,14 @@ const styles = StyleSheet.create({
   drawerTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
   drawerCollapseBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 4, paddingHorizontal: 4 },
   drawerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  drawerExpandedTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    marginBottom: 6,
+  },
   drawerCollapsedBar: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
