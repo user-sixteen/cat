@@ -863,13 +863,13 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
                   </Pressable>
                 ) : (
                   <Pressable
-                    style={({ pressed }) => [styles.drawerExpandedTitleRow, pressed && styles.pressed]}
+                    style={({ pressed }) => [styles.drawerCollapsedCard, styles.drawerHeaderCardGap, pressed && styles.pressed]}
                     onPress={() => setRecordsCollapsed(true)}
                     accessibilityRole="button"
                     accessibilityLabel="收起对话记录"
                   >
-                    <Text style={styles.drawerTitle}>对话记录（{conversations.length}）</Text>
-                    <Ionicons name="chevron-up" size={16} color={colors.subtext} />
+                    <Text style={styles.drawerMemoryText}>对话记录（{conversations.length}）</Text>
+                    <Ionicons name="chevron-up" size={18} color={colors.faint} />
                   </Pressable>
                 )}
               </>
@@ -1478,14 +1478,7 @@ const styles = StyleSheet.create({
   drawerTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
   drawerCollapseBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 4, paddingHorizontal: 4 },
   drawerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  drawerExpandedTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    marginBottom: 6,
-  },
+  drawerHeaderCardGap: { marginBottom: 10 },
   drawerCollapsedBar: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
