@@ -193,11 +193,11 @@ app.post('/api/memory/delete', async (c) => {
   return c.json({ ok: true, deleted: deleted.length, ids: deleted });
 });
 
-// 语音识别（预留）：后续在这里代理阿里云百炼 qwen3-asr-flash-realtime（DASHSCOPE_API_KEY 只放服务端）
+// 语音识别（预留）：后续在这里代理阿里云百炼 qwen3-asr-flash（HTTP 非实时；DASHSCOPE_API_KEY 只放服务端）
 app.post('/api/asr/transcribe', (c) =>
   c.json(
     {
-      error: '语音识别接口尚未接入（预留：阿里云 qwen3-asr-flash-realtime）',
+      error: '语音识别接口尚未接入（预留：阿里云 qwen3-asr-flash）',
       configured: Boolean(config.dashscopeApiKey),
       model: config.asrModel,
     },

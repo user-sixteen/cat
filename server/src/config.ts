@@ -47,9 +47,9 @@ export const config = {
   rateLimitPerDay: Number(process.env.RATE_LIMIT_PER_DAY ?? 300),
   searchDailyQuota: Number(process.env.SEARCH_DAILY_QUOTA ?? 500),
   searchCacheTtlSec: Number(process.env.CACHE_SEARCH_TTL_SEC ?? 600),
-  // 语音识别（预留）：阿里云百炼 qwen3-asr-flash-realtime，Key 只放服务端
+  // 语音识别（预留）：阿里云百炼 qwen3-asr-flash（HTTP 非实时），Key 只放服务端
   dashscopeApiKey: (process.env.DASHSCOPE_API_KEY ?? '').trim(),
-  asrModel: (process.env.ASR_MODEL ?? 'qwen3-asr-flash-realtime').trim(),
+  asrModel: (process.env.ASR_MODEL ?? 'qwen3-asr-flash').trim(),
 };
 
 /** 长期记忆总开关：配置了 DATABASE_URL 才启用，失败时自动降级 */

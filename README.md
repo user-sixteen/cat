@@ -4,7 +4,7 @@
 
 - **工具分两类执行**：日历工具（`create_reminder`、`create_calendar_event`、`list_today_schedule`）在手机端由 `expo-calendar` 读写**系统日历**（Android CalendarProvider / iOS EventKit）；`web_search` 和高德地图 MCP 工具在服务端执行
 - **联网搜索**：聊天时涉及实时信息（新闻、天气、股价等）会自动调用 `web_search` 检索网上信息并附参考来源。默认使用 **DeepSeek 官方 Search API**（`POST https://api.deepseek.com/v1/tools/search`，复用 `DEEPSEEK_API_KEY`，支持 `ori_question` 搜索意图、`summary` 长摘要、`date/authority/rerank_score` 等字段，按成功请求计费约 ¥0.005/次）；也可在 `.env` 配置 Tavily / 博查 / Serper 作为替代提供方
-- **语音输入（按住说话，ASR 预留）**：输入区右侧是圆形描边图标按钮（`@expo/vector-icons`：Ionicons 声音图标 / MaterialCommunityIcons 键盘图标），发送按钮为圆形蓝色上箭头；文字模式点声音图标切到语音模式，显示「按住 说话」通栏按钮（按住 ≥0.4s 松开触发识别，过短提示“按住说话，松开结束”），右侧键盘图标切回文字模式；当前识别调用预留的 `mobile/src/asr.ts` 里的 `recognizeSpeech()`，返回“语音识别暂未接入（已预留阿里云 qwen3-asr-flash-realtime 接口位置）”，不录音、不发空消息。正式接入位置：客户端经后端 `POST /api/asr/transcribe`（当前返回 501）或由后端 WebSocket 代理到阿里云百炼 `qwen3-asr-flash-realtime`（北京 `wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime`，新加坡 `wss://dashscope-intl.aliyuncs.com/...`）；服务端预留 `DASHSCOPE_API_KEY` / `ASR_MODEL` 配置位，Key 只放服务端
+- **语音输入（按住说话，ASR 预留）**：输入区右侧是圆形描边图标按钮（`@expo/vector-icons`：Ionicons 声音图标 / MaterialCommunityIcons 键盘图标），发送按钮为圆形蓝色上箭头；文字模式点声音图标切到语音模式，显示「按住 说话」通栏按钮（按住 ≥0.4s 松开触发识别，过短提示“按住说话，松开结束”），右侧键盘图标切回文字模式；当前识别调用预留的 `mobile/src/asr.ts` 里的 `recognizeSpeech()`，返回“语音识别暂未接入（已预留阿里云 qwen3-asr-flash 接口位置）”，不录音、不发空消息。正式接入位置：客户端经后端 `POST /api/asr/transcribe`（当前返回 501），由后端用 `DASHSCOPE_API_KEY` 调阿里云百炼 `qwen3-asr-flash`（HTTP 非实时识别，北京 `https://dashscope.aliyuncs.com`、新加坡 `https://dashscope-intl.aliyuncs.com`；适合按住说话松手后一次识别，比 realtime 版便宜且无需 WebSocket）；服务端预留 `DASHSCOPE_API_KEY` / `ASR_MODEL` 配置位，Key 只放服务端
 - **每日一句**：空会话欢迎页（“你好，我是 Cat”）标题下方显示一张每日一句卡片，日期和星期由手机本地时间生成（如「今天是12月29日，星期二，新的一天，愿你心里有光，眼里有景，忙有所值，闲有所趣，所求皆如愿，所行皆坦途。」），寄语先用固定文案，后续可替换为服务端 AI 生成（不带长期记忆）
 - **参考来源折叠块**：回答末尾的“参考来源 / 参考资料 / 资料来源 / 信息来源”段落会自动抽出来渲染成默认收起的折叠块（标题「参考来源 · N 条」+ 右侧「展开 ▼」），点一下展开来源列表（可点链接）并变为「收起 ▲」，再点收回；旧对话记录里的来源段也会自动折叠
 - **联网搜索开关**：输入框上方有「🌐 联网搜索（开启）/（关闭）」胶囊按钮（默认开启、蓝色高亮；点击关闭后变灰显示“🌐 联网搜索（关闭）”，再点恢复“🌐 联网搜索（开启）”）。**开启时本轮强制搜索**（不分场景）：提示词要求“无论问什么都先调用 web_search 至少一次”，同时服务端在第一步用 `tool_choice: {"type":"function","function":{"name":"web_search"}}` 强制模型先调 `web_search`（若上游不支持对象形式的 tool_choice 会自动退回 `auto` 重试一次），之后恢复正常循环。关闭时本轮 `/api/chat` 带 `webSearch: false`，服务端不下发 `web_search` 工具、提示词注明“联网搜索已关闭”，模型会如实告知并提示用户打开按钮
@@ -27,7 +27,7 @@
 │       ├── api.ts           # fetch + SSE 解析 + /api/chat、/api/chat/resume、/api/sessions、/api/memory；429 JSON error 直接展示
 │       ├── chat-store.ts    # 本地多会话存储（AsyncStorage：conversations + activeId，旧单会话数据自动迁移）
 │       ├── device.ts        # 设备标识 deviceId（AsyncStorage），长期记忆按它隔离用户
-│       ├── asr.ts           # 语音识别预留：阿里云 qwen3-asr-flash-realtime 配置常量 + recognizeSpeech() 占位
+│       ├── asr.ts           # 语音识别预留：阿里云 qwen3-asr-flash 配置常量 + recognizeSpeech() 占位
 │       ├── calendar.ts      # expo-calendar 读写系统日历 + 手机端工具执行器
 │       ├── config.ts        # API_BASE（EXPO_PUBLIC_API_BASE）
 │       ├── theme.ts
@@ -131,7 +131,7 @@ adb -s 127.0.0.1:16384 shell am start -a android.intent.action.VIEW -d "exp://12
 | POST | `/api/sessions/delete` | body `{ ids: string[] }`，批量删除服务端落盘的会话文件 |
 | GET | `/api/memory?userId=<deviceId>` | 列出该设备的长期记忆：`{ enabled, ready, userId, memories: [{ id, kind, content, importance, createdAt, updatedAt, expiresAt }] }` |
 | POST | `/api/memory/delete` | body `{ userId, ids? }`：传 `ids` 删指定记忆，不传清空该设备全部记忆（硬删除） |
-| POST | `/api/asr/transcribe` | 语音识别预留接口：当前返回 501 `{ error, configured, model }`；后续在这里代理阿里云百炼 `qwen3-asr-flash-realtime` |
+| POST | `/api/asr/transcribe` | 语音识别预留接口：当前返回 501 `{ error, configured, model }`；后续在这里代理阿里云百炼 `qwen3-asr-flash` |
 
 SSE 事件（`event:` 名与 data 里的 `type` 一致）：
 
@@ -249,11 +249,11 @@ CACHE_SEARCH_TTL_SEC=600          # 搜索结果缓存 TTL（秒）
 
 ```
 # DASHSCOPE_API_KEY=          # 阿里云百炼 Key（只放服务端，不进 App）
-# ASR_MODEL=qwen3-asr-flash-realtime
+# ASR_MODEL=qwen3-asr-flash
 ```
 
-- 预留位置：客户端 `mobile/src/asr.ts` 的 `ALIYUN_ASR_CONFIG`（模型名 + 北京/新加坡公网 wss 地址）与 `recognizeSpeech()`；服务端 `POST /api/asr/transcribe`（当前 501）与 `config.dashscopeApiKey/asrModel`
-- 正式接入时：按住说话录音（PCM 16k 单声道）→ 发给后端代理（或后端 WebSocket 转发到阿里云 wss）→ 返回文本后填入/发送；不要把 `DASHSCOPE_API_KEY` 打进客户端
+- 预留位置：客户端 `mobile/src/asr.ts` 的 `ALIYUN_ASR_CONFIG`（模型名 `qwen3-asr-flash` + 北京/新加坡 API 域名 + 后端代理路径）与 `recognizeSpeech()`；服务端 `POST /api/asr/transcribe`（当前 501）与 `config.dashscopeApiKey/asrModel`
+- 正式接入时：按住说话录音（wav/pcm 单声道）→ 松开 POST 到后端 `/api/asr/transcribe` → 后端带 `DASHSCOPE_API_KEY` 调百炼 `qwen3-asr-flash`（HTTP，非实时；北京 0.00022 元/秒、RPM 100）→ 返回文本后填入/发送；不要把 `DASHSCOPE_API_KEY` 打进客户端
 
 手机端（`mobile/src/calendar.ts`）的日历策略：
 
@@ -379,7 +379,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - 搜索配额：临时 `SEARCH_DAILY_QUOTA=1`，连续问“上海今天天气怎么样”“北京今天天气怎么样” → 第 1 次 `web_search` 成功；第 2 次 `web_search` 工具结果为 `ok=false：联网搜索配额已用完`，模型如实说明并改用 `maps_weather` 回答；Redis `cat:quota:search:day:2026-12-29`=2；
   - fail-open：把 `REDIS_URL` 指向不可达端口启动临时实例 → `/health` 为 `"redis":"off"`，连续两次请求（限流设为 1/min）都正常回复、不触发 429；
   - 测试用的缓存/计数键与测试会话、测试记忆均已清理；
-- **语音输入模式切换 + 按住说话（ASR 预留，已实际验证）**：MuMu 里文字模式输入框右侧为蓝色圆形上箭头发送按钮 + 圆形描边声音图标按钮（样式对齐参考图）→ 点击切到语音模式，显示通栏「按住 说话」+ 右侧圆形描边键盘图标按钮；模拟按住 0.9s 松开后底部提示「语音识别暂未接入（已预留阿里云 qwen3-asr-flash-realtime 接口位置）」，不发消息；点 ⌨️ 切回文字模式正常；占位文案缩短为“例如：明天下午三点开会”保持单行。服务端 `POST /api/asr/transcribe` 返回 501 `{error:'语音识别接口尚未接入（预留：阿里云 qwen3-asr-flash-realtime）',configured:false,model:'qwen3-asr-flash-realtime'}`；
+- **语音输入模式切换 + 按住说话（ASR 预留，已实际验证）**：MuMu 里文字模式输入框右侧为蓝色圆形上箭头发送按钮 + 圆形描边声音图标按钮（样式对齐参考图）→ 点击切到语音模式，显示通栏「按住 说话」+ 右侧圆形描边键盘图标按钮；模拟按住 0.9s 松开后底部提示「语音识别暂未接入（已预留阿里云 qwen3-asr-flash 接口位置）」，不发消息；点 ⌨️ 切回文字模式正常；占位文案缩短为“例如：明天下午三点开会”保持单行。服务端 `POST /api/asr/transcribe` 返回 501 `{error:'语音识别接口尚未接入（预留：阿里云 qwen3-asr-flash）',configured:false,model:'qwen3-asr-flash'}`；
 - **每日一句（已实际验证）**：MuMu 打开空会话（欢迎页）显示浅蓝底卡片「今天是12月29日，星期二，新的一天，愿你心里有光，眼里有景，忙有所值，闲有所趣，所求皆如愿，所行皆坦途。」，日期/星期按本机日期生成，4 个建议按钮与输入框都完整可见；
 - **参考来源折叠块（已实际验证）**：MuMu 里“黎曼猜想”回答末尾自动显示收起的「参考来源 · 5 条  展开 ▼」，点一下展开显示 5 条来源（含可点链接）且按钮变「收起 ▲」，再点收回（截图字节数恢复一致）；
 - **会话持久化（已实际验证）**：服务端发一条消息后 `server/data/sessions/<sessionId>.json` 生成（含 user/assistant 消息与 `at` 时间戳）；**重启后端**后同一 sessionId 追问“我最喜欢的城市是哪里？”仍能答出上一轮说过的“杭州”，文件累计 4 条消息；客户端在 MuMu 上发“今天有什么安排”后 **force-stop Expo Go 再重开**，对话（含工具卡片与回答）从本地恢复；客户端用的 sessionId 与服务端落盘文件一致；
