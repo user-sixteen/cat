@@ -193,17 +193,124 @@ app.post('/api/memory/delete', async (c) => {
   return c.json({ ok: true, deleted: deleted.length, ids: deleted });
 });
 
-// 语音识别（预留）：后续在这里代理阿里云百炼 qwen3-asr-flash（HTTP 非实时；DASHSCOPE_API_KEY 只放服务端）
-app.post('/api/asr/transcribe', (c) =>
-  c.json(
-    {
-      error: '语音识别接口尚未接入（预留：阿里云 qwen3-asr-flash）',
-      configured: Boolean(config.dashscopeApiKey),
-      model: config.asrModel,
-    },
-    501,
-  ),
-);
+// 语音识别：代理阿里云百炼 qwen3-asr-flash（HTTP 非实时；DASHSCOPE_API_KEY 只放服务端）
+// 入参：JSON { audio: base64 或 data:audio/...;base64,... , format?: 'wav'|'mp3'|'m4a', language?: 'zh' }
+//   或 multipart/form-data 字段 audio（音频文件），可选 format/language
+const ASR_MAX_AUDIO_BYTES = 10 * 1024 * 1024;
+
+function extractAsrResult(json: unknown): { text: string; language?: string } {
+  const out = (json as { output?: { choices?: Array<{ message?: { content?: unknown; annotations?: unknown } }> } })?.output;
+  const msg = out?.choices?.[0]?.message;
+  const content = msg?.content;
+  let text = '';
+  if (typeof content === 'string') {
+    text = content;
+  } else if (Array.isArray(content)) {
+    text = content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
+          return (part as { text: string }).text;
+        }
+        return '';
+      })
+      .join('');
+  }
+  const annotations = msg?.annotations;
+  const language =
+    Array.isArray(annotations) && annotations[0] && typeof (annotations[0] as { language?: unknown }).language === 'string'
+      ? (annotations[0] as { language: string }).language
+      : undefined;
+  return { text: text.trim(), language };
+}
+
+app.post('/api/asr/transcribe', async (c) => {
+  if (!config.dashscopeApiKey) {
+    return c.json({ error: '未配置 DASHSCOPE_API_KEY（请在后端 .env 填写阿里云百炼 Key）' }, 503);
+  }
+  const contentType = c.req.header('content-type') ?? '';
+  let audioBase64 = '';
+  let format = 'wav';
+  let language = 'zh';
+
+  try {
+    if (contentType.includes('multipart/form-data')) {
+      const form = await c.req.parseBody();
+      const file = form['audio'];
+      if (typeof form['format'] === 'string' && /^[a-z0-9]+$/i.test(form['format'])) format = form['format'];
+      if (typeof form['language'] === 'string' && form['language']) language = form['language'];
+      if (file && typeof file === 'object' && 'arrayBuffer' in file) {
+        const buf = Buffer.from(await (file as File).arrayBuffer());
+        if (buf.length > ASR_MAX_AUDIO_BYTES) return c.json({ error: '音频文件过大（最大 10MB）' }, 413);
+        const fileType = typeof (file as File).type === 'string' ? (file as File).type : '';
+        if (fileType && fileType.startsWith('audio/')) format = fileType.slice(6);
+        audioBase64 = buf.toString('base64');
+      }
+    } else {
+      const body = (await c.req.json().catch(() => null)) as { audio?: unknown; format?: unknown; language?: unknown } | null;
+      if (body && typeof body.audio === 'string') audioBase64 = body.audio.trim();
+      if (body && typeof body.format === 'string' && /^[a-z0-9]+$/i.test(body.format)) format = body.format;
+      if (body && typeof body.language === 'string' && body.language) language = body.language;
+      // 已经是 data URL 时保留原始前缀（格式以 data URL 为准）
+      if (audioBase64.startsWith('data:')) {
+        const m = audioBase64.match(/^data:audio\/([a-z0-9.+-]+);base64,/i);
+        if (m) format = m[1].toLowerCase();
+      }
+    }
+  } catch {
+    return c.json({ error: '请求体解析失败（需要 JSON 或 multipart 音频）' }, 400);
+  }
+
+  if (!audioBase64) return c.json({ error: '缺少音频数据：请传 audio（base64）或 multipart 文件字段 audio' }, 400);
+
+  const rawBase64 = audioBase64.startsWith('data:')
+    ? audioBase64.slice(audioBase64.indexOf(',') + 1)
+    : audioBase64.replace(/\s+/g, '');
+  const approxBytes = Math.floor((rawBase64.length * 3) / 4);
+  if (approxBytes > ASR_MAX_AUDIO_BYTES) return c.json({ error: '音频数据过大（最大 10MB）' }, 413);
+
+  const mime = format === 'mp3' ? 'audio/mpeg' : format === 'm4a' ? 'audio/mp4' : format === 'pcm' ? 'audio/pcm' : `audio/${format}`;
+  const dataUrl = audioBase64.startsWith('data:') ? audioBase64 : `data:${mime};base64,${rawBase64}`;
+
+  try {
+    const res = await fetch(`${config.dashscopeBaseUrl}/api/v1/services/aigc/multimodal-generation/generation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.dashscopeApiKey}` },
+      body: JSON.stringify({
+        model: config.asrModel,
+        input: { messages: [{ role: 'user', content: [{ audio: dataUrl }] }] },
+        parameters: { asr_options: { language, enable_itn: false } },
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    const raw = await res.text().catch(() => '');
+    let json: unknown = null;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      // 非 JSON 响应
+    }
+    if (!res.ok) {
+      const apiMsg =
+        (json as { message?: string; error?: { message?: string } } | null)?.message ??
+        (json as { error?: { message?: string } } | null)?.error?.message ??
+        raw.slice(0, 200);
+      console.warn('[asr] 百炼调用失败:', res.status, String(apiMsg).slice(0, 200));
+      return c.json({ error: `语音识别失败：${String(apiMsg).slice(0, 200)}` }, 502);
+    }
+    const { text, language: detected } = extractAsrResult(json);
+    if (!text) {
+      return c.json({ error: '语音识别没有返回文字（可能没有检测到语音）', model: config.asrModel }, 502);
+    }
+    console.log(`[asr] 识别成功（${text.length} 字，language=${detected ?? language}）`);
+    return c.json({ ok: true, text, language: detected ?? language, model: config.asrModel });
+  } catch (err) {
+    const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    const msg = isTimeout ? '调用超时' : err instanceof Error ? err.message : '未知错误';
+    console.warn('[asr] 请求异常:', msg);
+    return c.json({ error: `语音识别请求失败：${msg}` }, 502);
+  }
+});
 
 app.notFound((c) => c.json({ error: 'not found' }, 404));
 
