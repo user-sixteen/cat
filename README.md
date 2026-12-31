@@ -270,7 +270,7 @@ ASR_MODEL=qwen3-asr-flash
 
 ### 准备
 
-1. 阿里云**轻量应用服务器**（或 ECS），Ubuntu 24.04，2C2G 起，记下公网 IP；
+1. 阿里云**轻量应用服务器**（或 ECS）：2C1G 起可用（1GiB 建议按下面加 2G swap），推荐 2C2G；系统选 Ubuntu 24.04，或应用镜像选 Docker（预装 Docker）；记下公网 IP；
 2. 防火墙/安全组放行：`22`（建议只开自己的 IP）、`8787`（IP 直连阶段）；走域名 HTTPS 时放行 `80`、`443`；
 3. 安装 Docker 与 Compose：
 
@@ -280,16 +280,28 @@ sudo apt install -y docker.io docker-compose-v2
 sudo usermod -aG docker $USER    # 重新登录后生效
 ```
 
-若系统源没有 `docker-compose-v2`，用 Docker 官方脚本或阿里云镜像源安装 `docker-ce` + `docker-compose-plugin`。
+若系统源没有 `docker-compose-v2`，用 Docker 官方脚本或阿里云镜像源安装 `docker-ce` + `docker-compose-plugin`。选了 Docker 应用镜像的话先 `docker compose version` 确认自带 compose 插件。
+
+**小内存机器（1GiB）先加 2G swap**（避免 `docker compose build` 或数据库峰值 OOM）：
+
+```bash
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
 
 ### 上传代码并配置
 
 ```bash
-# 本地执行（或在服务器上 git clone）
+# 本地执行（或在服务器上 git clone；server/.env 在 .gitignore 里不会随 git 带上）
 scp -r server deploy docker-compose.yml root@<服务器IP>:~/cat/
 ssh root@<服务器IP>
-cd ~/cat/server && cp .env.example .env && vim .env   # 填入 DEEPSEEK_API_KEY
+cd ~/cat/server && cp .env.example .env && vim .env
 ```
+
+`server/.env` 里至少填 3 个 Key（**值前后不要带空格/引号**，Docker `--env-file` 不会 trim）：
+`DEEPSEEK_API_KEY`（对话）、`DASHSCOPE_API_KEY`（云端 embedding + ASR 共用）、`AMAP_MCP_KEY`（高德地图 MCP）；
+`DATABASE_URL` / `EMBEDDING_*` / `REDIS_URL` 保持示例值即可（compose 会覆盖为 `pgvector` / `https://dashscope.aliyuncs.com` / `redis` 内网地址）。
 
 > **Redis（可选）**：`docker-compose.yml` 已内置 `redis` 服务（`redis:7-alpine`，AOF，只在内网），api 默认连 `redis://redis:6379`；不配 `REDIS_URL` 或 Redis 不可用时缓存/限流自动跳过。
 >
@@ -299,9 +311,12 @@ cd ~/cat/server && cp .env.example .env && vim .env   # 填入 DEEPSEEK_API_KEY
 
 ```bash
 cd ~/cat
-docker compose up -d --build
-curl http://127.0.0.1:8787/health
+docker compose up -d --build        # 1GiB 机器已加 swap；也可本地 build 后 docker save/ssh docker load 再 up -d
+curl http://127.0.0.1:8787/health   # 期望：deepseek:deepseek-chat / search:deepseek / map:amap-mcp / memory:pgvector+qwen3.7-text-embedding-flash / redis:on
+docker compose ps                   # api / pgvector / redis 均 healthy/running
 ```
+
+compose 已为小内存做了限制：pgvector `shared_buffers=64MB、work_mem=4MB`，redis `maxmemory 64mb`；`pgvector` + `redis` + `api` 三个容器空闲约 400–600MB，1GiB + swap 可跑；无需 Ollama、无需下载模型。
 
 阿里云防火墙放行 8787 后，手机端 `mobile/.env` 设置：
 

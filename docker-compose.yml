@@ -30,6 +30,8 @@ services:
   pgvector:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
+    # 小内存机器（1GiB）够用：限制共享缓冲
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "work_mem=4MB"]
     environment:
       POSTGRES_USER: ${PG_USER:-cat}
       POSTGRES_PASSWORD: ${PG_PASSWORD:-cat_local_dev}
@@ -46,7 +48,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
     volumes:
       - cat-redis-data:/data
     healthcheck:
