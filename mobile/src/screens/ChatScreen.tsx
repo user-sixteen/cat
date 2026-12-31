@@ -1,4 +1,6 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
+import { EncodingType, readAsStringAsync } from 'expo-file-system/legacy';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -15,7 +17,7 @@ import {
   View,
 } from 'react-native';
 import { deleteMemories, deleteServerSessions, fetchMemories, resumeChat, streamChat, type ClientToolResult, type MemoryItem, type ServerEvent, type ToolCallInfo } from '../api';
-import { recognizeSpeech } from '../asr';
+import { transcribeAudio } from '../asr';
 import { executeDeviceTool } from '../calendar';
 import { getDeviceId } from '../device';
 import {
@@ -155,6 +157,9 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const holdingRef = useRef(false);
   const holdStartRef = useRef(0);
   const voiceHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingStartRef = useRef<Promise<boolean> | null>(null);
+  const recordingStartedRef = useRef(false);
+  const voiceRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const listRef = useRef<FlatList<ChatItem>>(null);
   /** 用户当前是否在列表底部附近：只有接近底部时才自动滚到底，避免阅读/展开工具卡片时被拽走 */
   const nearBottomRef = useRef(true);
@@ -475,50 +480,148 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   useEffect(
     () => () => {
       if (voiceHintTimer.current) clearTimeout(voiceHintTimer.current);
+      if (voiceRecorder.isRecording) void voiceRecorder.stop().catch(() => {});
     },
-    [],
+    [voiceRecorder],
   );
 
-  const switchInputMode = useCallback((mode: 'text' | 'voice') => {
-    holdingRef.current = false;
-    setHolding(false);
-    setVoiceHint('');
-    setInputMode(mode);
-  }, []);
+  const switchInputMode = useCallback(
+    (mode: 'text' | 'voice') => {
+      holdingRef.current = false;
+      pendingStartRef.current = null;
+      setHolding(false);
+      setVoiceHint('');
+      if (recordingStartedRef.current || voiceRecorder.isRecording) {
+        recordingStartedRef.current = false;
+        void voiceRecorder.stop().catch(() => {});
+      }
+      setInputMode(mode);
+    },
+    [voiceRecorder],
+  );
 
   const startHold = useCallback(() => {
     if (sending) return;
+    if (Platform.OS === 'web') {
+      showVoiceHint('语音输入请在手机 App 上使用', 3000);
+      return;
+    }
     holdingRef.current = true;
     holdStartRef.current = Date.now();
     setHolding(true);
     showVoiceHint('');
-  }, [sending, showVoiceHint]);
+    const resetRecorder = async () => {
+      try {
+        await voiceRecorder.stop();
+      } catch {
+        // 未开始录音时 stop 可能报错，忽略
+      }
+    };
+    const task = (async (): Promise<boolean> => {
+      try {
+        const perm = await requestRecordingPermissionsAsync();
+        if (!perm.granted) {
+          showVoiceHint('需要麦克风权限才能语音输入，请在系统设置里允许', 5000);
+          return false;
+        }
+        // 等权限弹窗期间用户可能已经松手：此时不要再 prepare，避免留下已 prepare 的会话
+        if (!holdingRef.current) return false;
+        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+        if (!holdingRef.current) return false;
+        try {
+          await voiceRecorder.prepareToRecordAsync();
+        } catch (prepErr) {
+          // 上一次会话未释放（如权限弹窗/快速松手）时先 stop 释放，再重试一次
+          if (!/already been prepared/i.test(String((prepErr as Error)?.message ?? ''))) throw prepErr;
+          await resetRecorder();
+          if (!holdingRef.current) return false;
+          await voiceRecorder.prepareToRecordAsync();
+        }
+        if (!holdingRef.current) {
+          await resetRecorder();
+          return false;
+        }
+        voiceRecorder.record();
+        recordingStartedRef.current = true;
+        return true;
+      } catch (err) {
+        showVoiceHint(err instanceof Error ? `录音启动失败：${err.message}` : '录音启动失败', 5000);
+        return false;
+      }
+    })();
+    pendingStartRef.current = task;
+    void task.then((ok) => {
+      if (!ok && pendingStartRef.current === task) {
+        pendingStartRef.current = null;
+        if (holdingRef.current) {
+          holdingRef.current = false;
+          setHolding(false);
+        }
+      }
+    });
+  }, [sending, showVoiceHint, voiceRecorder]);
 
   const finishHold = useCallback(async () => {
     if (!holdingRef.current) return;
     holdingRef.current = false;
     setHolding(false);
     const ms = Date.now() - holdStartRef.current;
-    if (sending) return;
-    if (ms < 400) {
-      showVoiceHint('按住说话，松开结束', 2000);
+    const startTask = pendingStartRef.current;
+    pendingStartRef.current = null;
+    const started = startTask ? await startTask.catch(() => false) : recordingStartedRef.current;
+    recordingStartedRef.current = false;
+
+    const stopRecorder = async () => {
+      try {
+        await voiceRecorder.stop();
+      } catch {
+        // 忽略停止异常
+      }
+      try {
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      } catch {
+        // 忽略
+      }
+    };
+
+    if (!started) {
+      if (ms < 400) showVoiceHint('按住说话，松开结束', 2000);
       return;
     }
-    showVoiceHint('识别中…');
-    // 预留：真实接入后在这里把录音交给阿里云 ASR（经后端 /api/asr/transcribe 代理，Key 只放服务端）
-    const result = await recognizeSpeech({ durationMs: ms });
-    if (result.ok) {
-      const text = result.text.trim();
-      if (!text) {
-        showVoiceHint('没听清，请再说一次', 2500);
+    if (sending || ms < 400) {
+      await stopRecorder();
+      if (ms < 400 && !sending) showVoiceHint('按住说话，松开结束', 2000);
+      return;
+    }
+
+    try {
+      await stopRecorder();
+      const uri = voiceRecorder.uri;
+      if (!uri) {
+        showVoiceHint('没有录到音频，请再试一次', 3000);
         return;
       }
-      setVoiceHint('');
-      void send(text);
-    } else {
-      showVoiceHint(result.message, 5000);
+      showVoiceHint('识别中…');
+      const base64 = await readAsStringAsync(uri, { encoding: EncodingType.Base64 });
+      const ext = (uri.split('.').pop() ?? 'm4a').toLowerCase();
+      const format = ['m4a', 'mp4', 'aac'].includes(ext) ? 'm4a' : ext;
+      // 交给后端 /api/asr/transcribe 代理阿里云 qwen3-asr-flash（Key 只放服务端）
+      const result = await transcribeAudio({ audio: base64, format, language: 'zh' });
+      if (result.ok) {
+        const text = result.text.trim();
+        if (!text) {
+          showVoiceHint('没听清，请再说一次', 2500);
+          return;
+        }
+        setVoiceHint('');
+        void send(text);
+      } else {
+        showVoiceHint(result.message, 6000);
+      }
+    } catch (err) {
+      showVoiceHint(err instanceof Error ? `语音识别失败：${err.message}` : '语音识别失败', 5000);
     }
-  }, [sending, showVoiceHint, send]);
+  }, [sending, showVoiceHint, send, voiceRecorder]);
 
   return (
     <KeyboardAvoidingView

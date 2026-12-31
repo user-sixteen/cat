@@ -11,7 +11,7 @@ const httpFetch: typeof fetch = Platform.OS === 'web' ? fetch : nativeFetch;
  * 已接入：阿里云百炼 qwen3-asr-flash（HTTP 非实时识别，适合“按住说话、松开识别”）
  * - 由后端代理调用（`POST /api/asr/transcribe`），DASHSCOPE_API_KEY 只放服务端，不进 App
  * - 北京：https://dashscope.aliyuncs.com；新加坡：https://dashscope-intl.aliyuncs.com
- * - 客户端录音（expo-audio/expo-av）尚未接入，`recognizeSpeech()` 目前返回提示
+ * - 客户端用 expo-audio 录音（m4a/aac），松手后读成 base64 调 `transcribeAudio()`
  */
 export const ALIYUN_ASR_CONFIG = {
   provider: 'aliyun-bailian',
@@ -26,11 +26,12 @@ export const ASR_PROXY_URL = `${API_BASE}${ALIYUN_ASR_CONFIG.backendProxyPath}`;
 
 export type AsrResult =
   | { ok: true; text: string }
-  | { ok: false; code: 'not_configured' | 'error'; message: string };
+  | { ok: false; code: 'error'; message: string };
 
 /**
  * 把音频发给后端转文字（后端已接入 qwen3-asr-flash）
- * @param input.audio base64 或 data:audio/wav;base64,... 字符串
+ * @param input.audio base64 或 data:audio/...;base64,... 字符串
+ * @param input.format 音频格式，默认 m4a（expo-audio HIGH_QUALITY 在 Android 产出 .m4a / AAC）
  */
 export async function transcribeAudio(input: {
   audio: string;
@@ -43,7 +44,7 @@ export async function transcribeAudio(input: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         audio: input.audio,
-        format: input.format ?? 'wav',
+        format: input.format ?? 'm4a',
         language: input.language ?? 'zh',
       }),
     });
@@ -55,17 +56,4 @@ export async function transcribeAudio(input: {
   } catch (err) {
     return { ok: false, code: 'error', message: err instanceof Error ? err.message : '语音识别请求失败' };
   }
-}
-
-/**
- * 按住说话松开后的入口（待接录音）
- * TODO 接入录音（expo-audio/expo-av）：按住时录音（wav/pcm 单声道），松开后把音频 base64 传给 `transcribeAudio()`。
- * 目前在未接入录音前返回 not_configured，让 UI 给出提示而不发送空消息。
- */
-export async function recognizeSpeech(_input: { durationMs: number }): Promise<AsrResult> {
-  return {
-    ok: false,
-    code: 'not_configured',
-    message: '录音功能尚未接入（后端已就绪：阿里云 qwen3-asr-flash）',
-  };
 }
