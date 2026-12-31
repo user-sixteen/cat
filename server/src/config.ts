@@ -33,13 +33,13 @@ export const config = {
     ((process.env.AMAP_MCP_KEY ?? '').trim()
       ? `https://mcp.amap.com/mcp?key=${encodeURIComponent((process.env.AMAP_MCP_KEY ?? '').trim())}`
       : ''),
-  // 长期记忆：PostgreSQL + pgvector（DATABASE_URL 留空则关闭）；embedding 走本地 Ollama
+  // 长期记忆：PostgreSQL + pgvector（DATABASE_URL 留空则关闭）；embedding 走阿里云百炼（复用 DASHSCOPE_API_KEY）
   databaseUrl: (process.env.DATABASE_URL ?? '').trim(),
-  embeddingBaseUrl: (process.env.EMBEDDING_BASE_URL ?? 'http://127.0.0.1:11434').replace(/\/+$/, ''),
-  embeddingModel: (process.env.EMBEDDING_MODEL ?? 'qwen3-embedding:0.6b').trim(),
+  embeddingBaseUrl: (process.env.EMBEDDING_BASE_URL ?? process.env.DASHSCOPE_BASE_URL ?? 'https://dashscope.aliyuncs.com').replace(/\/+$/, ''),
+  embeddingModel: (process.env.EMBEDDING_MODEL ?? 'qwen3.7-text-embedding-flash').trim(),
   embeddingDim: Number(process.env.EMBEDDING_DIM ?? 1024),
   memoryTopK: Number(process.env.MEMORY_TOP_K ?? 5),
-  memoryMinSimilarity: Number(process.env.MEMORY_MIN_SIMILARITY ?? 0.41),
+  memoryMinSimilarity: Number(process.env.MEMORY_MIN_SIMILARITY ?? 0.52),
   memoryProfileLimit: Number(process.env.MEMORY_PROFILE_LIMIT ?? 20),
   // Redis：外部结果缓存 + 限流/配额（REDIS_URL 留空则关闭，功能自动跳过）
   redisUrl: (process.env.REDIS_URL ?? '').trim(),

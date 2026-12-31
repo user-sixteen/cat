@@ -9,7 +9,7 @@
 - **每日一句**：空会话欢迎页（“你好，我是 Cat”）标题下方显示一张每日一句卡片，日期和星期由手机本地时间生成（如「今天是12月29日，星期二，新的一天，愿你心里有光，眼里有景，忙有所值，闲有所趣，所求皆如愿，所行皆坦途。」），寄语先用固定文案，后续可替换为服务端 AI 生成（不带长期记忆）
 - **参考来源折叠块**：回答末尾的“参考来源 / 参考资料 / 资料来源 / 信息来源”段落会自动抽出来渲染成默认收起的折叠块（标题「参考来源 · N 条」+ 右侧「展开 ▼」），点一下展开来源列表（可点链接）并变为「收起 ▲」，再点收回；旧对话记录里的来源段也会自动折叠
 - **联网搜索开关**：输入框上方有「🌐 联网搜索（开启）/（关闭）」胶囊按钮（默认开启、蓝色高亮；点击关闭后变灰显示“🌐 联网搜索（关闭）”，再点恢复“🌐 联网搜索（开启）”）。**开启时本轮强制搜索**（不分场景）：提示词要求“无论问什么都先调用 web_search 至少一次”，同时服务端在第一步用 `tool_choice: {"type":"function","function":{"name":"web_search"}}` 强制模型先调 `web_search`（若上游不支持对象形式的 tool_choice 会自动退回 `auto` 重试一次），之后恢复正常循环。关闭时本轮 `/api/chat` 带 `webSearch: false`，服务端不下发 `web_search` 工具、提示词注明“联网搜索已关闭”，模型会如实告知并提示用户打开按钮
-- **长期记忆（PostgreSQL + pgvector + 本地 Qwen3-Embedding）**：每轮回答结束后异步让 DeepSeek 抽取用户稳定信息（事实/偏好/事件/待办）写入 pgvector（`halfvec(1024)` + HNSW）；下一轮把 importance≥4 的结构化 profile 常驻注入 system prompt，其余用本地 Ollama **qwen3-embedding:0.6b** 按用户问题语义召回（余弦相似度 ≥0.41，top 5）按需注入；用户更新（搬家/改偏好）由模型标记 `replaces` 覆盖旧记忆；按客户端 `deviceId` 隔离，左上角 ☰ 侧栏底部「🧠 长期记忆」可查看/删除/清空；未配置 `DATABASE_URL` 或数据库/embedding 不可用时自动降级（不影响聊天）
+- **长期记忆（PostgreSQL + pgvector + 阿里云百炼 qwen3.7-text-embedding-flash）**：每轮回答结束后异步让 DeepSeek 抽取用户稳定信息（事实/偏好/事件/待办）写入 pgvector（`halfvec(1024)` + HNSW）；下一轮把 importance≥4 的结构化 profile 常驻注入 system prompt，其余用**云端向量模型 qwen3.7-text-embedding-flash** 按用户问题语义召回（余弦相似度 ≥0.52，top 5）按需注入；用户更新（搬家/改偏好）由模型标记 `replaces` 覆盖旧记忆；按客户端 `deviceId` 隔离，左上角 ☰ 侧栏底部/同级「🧠 长期记忆」可查看/删除/清空；未配置 `DATABASE_URL` 或 embedding 不可用时自动降级（不影响聊天）
 - **Redis：外部结果缓存 + 限流/配额**：服务端接入 Redis（`REDIS_URL`，留空则关闭并自动跳过）。**外部结果缓存**：`web_search` 结果按「规范化 query + count」缓存（默认 600s，命中不消耗搜索配额）；高德 MCP 工具结果按「工具名 + 排序后的参数」缓存（地理编码 7 天、天气 30 分钟、地点/周边搜索 1 小时、路线 5 分钟）。**限流/配额**：`/api/chat` 按设备 `deviceId` 固定窗口限流（默认 20 次/分钟、300 次/天，超限返回 HTTP 429 + `Retry-After` + 中文错误，App 气泡直接显示），全局每日联网搜索配额默认 500 次（只在真实发起搜索时计数）；Redis 未配置/不可用时全部 **fail-open**，聊天不受影响
 - **高德地图 MCP**：在 `server/.env` 填 `AMAP_MCP_KEY`（高德开放平台「Web服务」类型 Key）后，服务端用官方 MCP SDK 连接 `https://mcp.amap.com/mcp`，把地址解析、地点/周边搜索、驾车/公交/步行路线、天气、导航链接 8 个工具暴露给模型；问路时模型会自己先 `maps_geo` 转坐标再 `maps_direction_*` 规划路线
 - Agent 循环是“可挂起”的两段式：服务端发现手机端工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 把结果回传，服务端继续流式回答；服务端工具（`web_search`）在循环里当场执行并把结果回填给模型
@@ -43,8 +43,8 @@
 │   │   ├── server-tools.ts  # 服务端执行的工具（web_search + 高德地图 MCP 工具适配）
 │   │   ├── session-store.ts # 会话历史落盘：data/sessions/<sessionId>.json（带时间戳，预留 summary 给会话滚动摘要）
 │   │   ├── memory.ts        # 长期记忆：异步抽取 / 冲突覆盖（replaces）/ 注入构造（profile + 语义召回）
-│   │   ├── memory-store.ts  # PostgreSQL + pgvector：memories 表（halfvec(1024) + HNSW，维度随 EMBEDDING_DIM 自动迁移）增删查、去重合并
-│   │   ├── embeddings.ts    # 本地 Ollama qwen3-embedding:0.6b（查询侧 Instruct 前缀、文档侧无指令、超时降级）
+│   │   ├── memory-store.ts  # PostgreSQL + pgvector：memories 表（halfvec(1024) + HNSW）；memory_meta 记录向量模型，切换模型/维度时自动清旧向量
+│   │   ├── embeddings.ts    # 云端向量：阿里云百炼 qwen3.7-text-embedding-flash（query 带 instruct / document、batch 20、超时降级）
 │   │   ├── redis.ts         # Redis 连接（ioredis；未配置/断线时自动跳过，fail-open）
 │   │   ├── cache.ts         # 外部结果缓存读写（JSON + TTL）
 │   │   ├── limiter.ts       # 对话限流（每设备每分钟/每天）+ 全局每日搜索配额
@@ -59,7 +59,7 @@
 │   ├── .dockerignore
 │   └── .env.example
 ├── deploy/Caddyfile         # HTTPS 反代（可选）
-├── docker-compose.yml       # api + pgvector + ollama + redis + 可选 caddy
+├── docker-compose.yml       # api + pgvector + redis + 可选 caddy（embedding 走阿里云百炼）
 └── README.md
 ```
 
@@ -209,23 +209,24 @@ AMAP_MCP_KEY=                 # 高德开放平台「Web服务」类型的 Key�
 
 ```
 DATABASE_URL=postgres://cat:cat_local_dev@127.0.0.1:5432/cat  # 留空则关闭长期记忆
-EMBEDDING_BASE_URL=http://127.0.0.1:11434                     # 本地 Ollama
-EMBEDDING_MODEL=qwen3-embedding:0.6b
+DASHSCOPE_API_KEY=sk-xxx                                      # 阿里云百炼 Key（ASR 与 embedding 共用，只放服务端）
+EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com             # 也可填业务空间域名 https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com
+EMBEDDING_MODEL=qwen3.7-text-embedding-flash
 EMBEDDING_DIM=1024
-MEMORY_MIN_SIMILARITY=0.41                                    # 语义召回最低余弦相似度（0.6b 实测校准值）
+MEMORY_MIN_SIMILARITY=0.52                                    # 语义召回最低余弦相似度（qwen3.7-flash 实测校准值）
 # MEMORY_TOP_K=5
 # MEMORY_PROFILE_LIMIT=20
 ```
 
-- 本地起库：`docker run -d --name cat-pgvector --restart unless-stopped -e POSTGRES_USER=cat -e POSTGRES_PASSWORD=cat_local_dev -e POSTGRES_DB=cat -p 127.0.0.1:5432:5432 -v cat_pgdata:/var/lib/postgresql/data pgvector/pgvector:pg17`；服务启动时自动 `CREATE EXTENSION vector` 并建表 `memories`（`embedding halfvec(1024)` + HNSW `halfvec_cosine_ops` 索引，另建 `(user_id, active)` 索引）
-- 模型选型与维度：默认 `qwen3-embedding:0.6b`（639MB，CPU 也能跑，输出 1024 维，热调用约 14ms）；想换更大模型可在 `.env` 改 `EMBEDDING_MODEL=qwen3-embedding:4b`（2560 维 / 2.5GB，热调用约 32ms）并设 `EMBEDDING_DIM=2560`，服务启动时会自动把 `memories.embedding` 迁移到新维度（保留文字记忆、旧向量清空）。向量列用 `halfvec` 而不是 `vector`：pgvector 的 HNSW 对 `vector` 最多 2000 维（实测 2560 维报错 `vector column cannot have more than 2000 dimensions for hnsw index`），`halfvec` 支持到 4000 维且省一半空间
-- 本地 embedding：Ollama 拉模型 `ollama pull qwen3-embedding:0.6b`（639MB），请求带 `keep_alive: 30m` 并预热常驻；查询侧加 `Instruct: …
-Query: …` 前缀，文档侧不加；写入入库前归一化
-- 相似度阈值：`MEMORY_MIN_SIMILARITY=0.41` 按 0.6b 实测校准——相关查询 0.42~0.58（“宠物叫什么名字”→猫 0.579；“饮食忌口”→不吃辣 0.423；“住在哪个城市”→深圳 0.579；“叫什么名字”→小张 0.577），不相关最高约 0.39（“今天天气怎么样”→深圳 0.390）；换模型后需重新校准
+- 本地起库：`docker run -d --name cat-pgvector --restart unless-stopped -e POSTGRES_USER=cat -e POSTGRES_PASSWORD=cat_local_dev -e POSTGRES_DB=cat -p 127.0.0.1:5432:5432 -v cat_pgdata:/var/lib/postgresql/data pgvector/pgvector:pg17`；服务启动时自动 `CREATE EXTENSION vector`、建 `memories` 表（`embedding halfvec(1024)` + HNSW `halfvec_cosine_ops` 索引，另建 `(user_id, active)` 索引）与 `memory_meta` 表
+- 向量模型：`qwen3.7-text-embedding-flash`（阿里云百炼，1024 维默认，单请求最多 20 条，单价 0.000125 元/千 Token，新用户 100 万 Token/90 天免费额度）；原生接口 `POST {EMBEDDING_BASE_URL}/api/v1/services/embeddings/text-embedding/text-embedding`，请求体 `{ model, input:{texts}, parameters:{dimension, text_type, instruct?} }`；查询侧 `text_type=query` + 英文 `instruct`（"Given a user question for a personal assistant, retrieve relevant long-term memory about the user"），文档侧 `text_type=document`；返回向量在入库前做 L2 归一化
+- 超时与降级：查询侧 8s、后台写入 30s；超时/网络失败只打日志并跳过本轮向量（`embedQuery`/`embedDocuments` 返回 null，事实仍可入库为无向量、聊天不受影响）；未配 `DASHSCOPE_API_KEY` 或 mock 模式下不调用云端
+- 模型切换保护：`memory_meta` 记录 `embedding_model:dim`，启动时发现模型/维度变化会自动 `UPDATE memories SET embedding = NULL`（文字记忆保留、旧向量清空，避免不同模型的向量混用）；另若维度变化会迁移 `embedding` 列（`halfvec(n)`）
+- 相似度阈值：`MEMORY_MIN_SIMILARITY=0.52` 按 qwen3.7-flash 实测校准——相关查询 0.556~0.676（宠物叫什么名字→猫 0.676；住哪个城市→深圳 0.656；叫什么名字→小张 0.650；饮食忌口→不吃辣 0.556；周末做什么→爬山 0.667），不相关最高 0.570（宠物问题→“用户叫小张”）、常见 0.40~0.47；结合 profile 去重后取 0.52
 - 写入（每轮 `done` 之后异步、按用户串行，不阻塞回复）：DeepSeek 从本轮“用户 + 助手”对话抽取 `{ kind, content, importance, ttlDays?, replaces? }`（最多 5 条），不记一次性命令、工具结果、助手建议、敏感信息；新记忆与已有记忆向量相似度 ≥0.92 或文本完全相同则合并更新，模型标记 `replaces` 时覆盖对应旧记忆（如搬家、改偏好）
-- 注入（每轮请求前）：importance≥4 的结构化 profile（最多 20 条）常驻；其余用用户问题向量在 pgvector 中 HNSW 召回 top 5（余弦相似度 ≥0.41）按需注入；profile 预算约 800 字、语义召回约 500 字；embedding 冷启动/超时（查询侧 3.5s）或数据库不可用时自动跳过语义召回，聊天不受影响
+- 注入（每轮请求前）：importance≥4 的结构化 profile（最多 20 条）常驻；其余用用户问题向量在 pgvector 中 HNSW 召回 top 5（余弦相似度 ≥0.52）按需注入；profile 预算约 800 字、语义召回约 500 字
 - 按设备隔离：App 首次启动生成 `deviceId` 存 AsyncStorage（`cat.deviceId.v1`），`/api/chat` 随请求带上；服务端 `user_id` 用它，未传则 `default`
-- App 左上角 ☰ 侧栏底部「🧠 长期记忆」入口：先收起侧栏，再弹出底部面板显示当前设备的记忆（内容 / 类型 / 时间），支持逐条删除与清空全部（系统确认框，硬删除）
+- App 左上角 ☰ 侧栏的「🧠 长期记忆」入口：先收起侧栏，再弹出底部面板显示当前设备的记忆（内容 / 类型 / 时间），支持逐条删除与清空全部（系统确认框，硬删除）
 
 Redis 缓存与限流配置（`server/.env`，不配 `REDIS_URL` 则关闭）：
 
@@ -292,7 +293,7 @@ cd ~/cat/server && cp .env.example .env && vim .env   # 填入 DEEPSEEK_API_KEY
 
 > **Redis（可选）**：`docker-compose.yml` 已内置 `redis` 服务（`redis:7-alpine`，AOF，只在内网），api 默认连 `redis://redis:6379`；不配 `REDIS_URL` 或 Redis 不可用时缓存/限流自动跳过。
 >
-> **长期记忆（可选）**：`docker-compose.yml` 已内置 `pgvector` 与 `ollama` 服务，api 容器默认连接 `postgres://cat:cat_local_dev@pgvector:5432/cat` 与 `http://ollama:11434`；首次启动后需拉 embedding 模型：`docker compose exec ollama ollama pull qwen3-embedding:0.6b`（约 639MB，CPU 可跑）。如需更强语义可设 `EMBEDDING_MODEL=qwen3-embedding:4b`、`EMBEDDING_DIM=2560`（启动时自动迁移向量列）；也可暂不配 `DATABASE_URL` 关闭长期记忆。
+> **长期记忆（可选）**：`docker-compose.yml` 已内置 `pgvector` 服务，api 容器默认连接 `postgres://cat:cat_local_dev@pgvector:5432/cat`；向量模型走阿里云百炼 `qwen3.7-text-embedding-flash`（复用 `server/.env` 里的 `DASHSCOPE_API_KEY`，默认 `https://dashscope.aliyuncs.com`，不需要再部署 Ollama/下载模型）。也可暂不配 `DATABASE_URL` 关闭长期记忆。
 
 ### 方式一：无域名，IP + HTTP 直连（最快）
 
@@ -339,10 +340,10 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 
 - `server/.env` 绝对不要提交进 git；在 DeepSeek 控制台设额度上限、阿里云费用中心设预算告警；
 - **`server/.env` 的 `KEY=VALUE` 不要带首尾空格或引号**：本地 Node 解析会 trim，但 Docker `--env-file` 按原样注入，带空格会导致容器里 DeepSeek 401 / 高德 Key 失效（本次部署检查已遇到并修正本地 `.env`）；
-- compose 的 `api.environment` 会覆盖 `server/.env` 里的 `DATA_DIR` / `DATABASE_URL` / `EMBEDDING_*` / `REDIS_URL`：容器内固定 `DATA_DIR=/data` 并连 compose 的 `pgvector` 与 `ollama`；首次部署后执行 `docker compose exec ollama ollama pull qwen3-embedding:0.6b`（模型未拉取时事实照常入库但无向量，语义召回自动降级）；
+- compose 的 `api.environment` 会覆盖 `server/.env` 里的 `DATA_DIR` / `DATABASE_URL` / `EMBEDDING_*` / `REDIS_URL`：容器内固定 `DATA_DIR=/data` 并连 compose 的 `pgvector`、`redis`；embedding 默认 `https://dashscope.aliyuncs.com`，`DASHSCOPE_API_KEY` 从 `server/.env` 注入（也可填业务空间专属域名）；
 - 当前是演示配置：无鉴权、限流仅按 `deviceId`（可被改 deviceId 绕过）、CORS 全开、挂起的待执行轮次存内存（重启会丢，后续可用 Redis）——公网长期使用前需要补上；
-- 默认的 `qwen3-embedding:0.6b`（639MB、1024 维）2C2G CPU 机器也能跑；如需换 `qwen3-embedding:4b`（2.5GB、2560 维）建议 4C8G 或带 GPU，冷加载明显更慢；
-- 国内服务器直连 `https://api.deepseek.com` 即可，无需代理。
+- 向量走云端 API 后服务器不用再跑 Ollama/下载模型，2C2G 机器只跑 api + pgvector + redis 即可；可用阿里云百炼的免费额度（qwen3.7-text-embedding-flash 100 万 Token/90 天）；
+- 国内服务器直连 `https://api.deepseek.com` 与 `https://dashscope.aliyuncs.com`（embedding/ASR）即可，无需代理。
 
 ## 本次验证记录
 
@@ -367,13 +368,15 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - MuMu 里点“从深圳北站到宝安机场怎么坐地铁” → 点回答末尾的“打开高德地图导航” → 高德地图打开**公共交通**路线规划页（深圳北站 → 深圳宝安国际机场，公共交通 tab，1 小时 10 分，地铁 5 号线换 11 号线）；
   - “深圳湾公园附近有什么好吃的？”：`maps_geo` → `maps_around_search`（2 公里内 20 个结果）→ 分类推荐餐厅（约 4.4s，3 步）；
   - MuMu 里点“从深圳北站到宝安机场怎么坐地铁”：三张工具卡片（地图·地址解析 ×2、地图·公交路线，均“完成”）+ 换乘方案回答 + 高德导航链接（Agent 3 步 · 3.7s）。
-- **长期记忆（PostgreSQL + pgvector + qwen3-embedding:0.6b，已实际验证）**：
-  - 环境：Docker 容器 `cat-pgvector`（PostgreSQL 17.12 + pgvector 1.0.0，监听 `127.0.0.1:5432`）；Ollama 默认 `qwen3-embedding:0.6b`（1024 维，热调用约 14ms；首次冷加载实测约 90s，预热后常驻）；`/health` 返回 `"memory":"pgvector+qwen3-embedding:0.6b"`；启动时自动 `CREATE EXTENSION vector`、建 `memories` 表（`halfvec(1024)` + HNSW）并预热模型；从 4b 切换过来时自动把 `embedding` 列从 `halfvec(2560)` 迁移为 `halfvec(1024)`（日志：`embedding 维度从 halfvec(2560) 迁移到 halfvec(1024)`，保留文字记忆、旧向量清空）；
-  - 抽取（真实 DeepSeek）：测试设备新建会话说“我叫小张，常住深圳，我不吃辣，我养了一只叫豆豆的猫。” → 回答结束后异步抽取 4 条入库（每条 1024 维向量），`vector_dims(embedding)=1024`；
-  - 跨会话语义召回（0.6b）：把一条 importance=3 的记忆“用户喜欢在周末去爬山”写入后，新开会话问“我周末一般喜欢做什么？” → 回答“你周末一般喜欢去爬山…”（importance=3 不在常驻 profile，走的是 Qwen3-Embedding + pgvector 相似度召回）；“我家的宠物叫什么名字？”→“你家的猫叫豆豆呀”；
-  - 阈值校准（0.6b 实测）：相关查询余弦相似度 0.42~0.58（宠物→猫 0.579 / 饮食忌口→不吃辣 0.423 / 住哪→深圳 0.579 / 名字→小张 0.577），不相关最高约 0.39（今天天气→深圳 0.390），据此把 `MEMORY_MIN_SIMILARITY` 从 0.5 调到 0.41；
-  - 冲突更新（4b 时代验证，逻辑未变）：说“我上个月搬到上海了” → 模型输出 `replaces` 覆盖旧条目，记忆总数保持 4 条；`POST /api/memory/delete` 删除 1 条 / 清空全部后新会话不再记起；
-  - MuMu 界面：输入框上方「🧠 长期记忆」胶囊 → 底部面板显示记忆（内容、类型、时间），点右侧「删除」弹系统确认框，确认后面板与数据库同步；底部红色「清空全部（N）」可用；空列表提示“还没有长期记忆…”；
+- **长期记忆（PostgreSQL + pgvector + 云端 qwen3.7-text-embedding-flash，已实际验证）**：
+  - 环境：Docker 容器 `cat-pgvector`（PostgreSQL 17.12 + pgvector 1.0.0，监听 `127.0.0.1:5432`）；向量走阿里云百炼 `qwen3.7-text-embedding-flash`（1024 维，原生接口，复用 `DASHSCOPE_API_KEY`）；启动日志 `[memory-store] PostgreSQL+pgvector 已连接（halfvec(1024) + HNSW，embedding=qwen3.7-text-embedding-flash）`、`[embedding] 云端模型可用 qwen3.7-text-embedding-flash（1024 维）`；`/health` 返回 `"memory":"pgvector+qwen3.7-text-embedding-flash"`；`memory_meta` 记录 `embedding_model=qwen3.7-text-embedding-flash:1024`；
+  - 抽取（真实 DeepSeek + 云端 embedding）：测试设备说“我叫小张，常住深圳，我不吃辣，我养了一只叫豆豆的猫。” → 异步抽取 4 条入库（每条 1024 维，`vector_dims(embedding)=1024`）；
+  - 跨会话语义召回：写入一条 importance=3 的“用户喜欢在周末去爬山”（云端 embedding 入库）后，新会话问“我周末一般喜欢做什么？” → 回答“你周末一般喜欢去爬山…”（importance=3 不在常驻 profile，走的是云端向量 + pgvector 相似度召回）；
+  - 阈值校准（云端实测）：相关查询余弦相似度 0.556~0.676（宠物→猫 0.676 / 住哪→深圳 0.656 / 名字→小张 0.650 / 饮食忌口→不吃辣 0.556 / 周末→爬山 0.667），不相关最高 0.570（宠物→小张）、“今天天气”最高 0.474；据此把 `MEMORY_MIN_SIMILARITY` 定为 0.52；
+  - 冲突更新（逻辑未变，此前本地模型时代验证）：说“我上个月搬到上海了” → 模型输出 `replaces` 覆盖旧条目；`POST /api/memory/delete` 删除 1 条 / 清空全部后新会话不再记起；
+  - MuMu 界面：左上角 ☰ 打开侧栏 → 点「🧠 长期记忆」→ 底部面板显示记忆（内容、类型、时间），点右侧「删除」弹系统确认框，确认后面板与数据库同步；底部红色「清空全部（N）」可用；空列表提示“还没有长期记忆…”；
+  - 已移除本地 Ollama 依赖：`docker-compose.yml` 不再包含 `ollama` 服务/数据卷，`embeddings.ts` 只调用云端 API；
+
 - **Redis 外部结果缓存 + 限流/配额（已实际验证，本机 Redis 5.0.14 @ 127.0.0.1:6379）**：
   - 连接：启动日志 `[redis] 已连接 redis://127.0.0.1:6379（外部结果缓存 + 限流/配额）`，`/health` 返回 `"redis":"on"`；
   - 搜索结果缓存：同一问题“深圳今天天气怎么样”（联网搜索开启）跑两次 → 第一次 3767ms（真实 `web_search` + `maps_weather`），第二个新会话 2137ms，服务端日志出现 `[cache] hit search：深圳天气`、`[cache] hit map maps_weather`；Redis 生成 `cat:cache:search:v1:<sha1>`（TTL 600s）与 `cat:cache:map:v1:maps_weather:<sha1>`（TTL 1800s）；
@@ -393,8 +396,8 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - **参考来源折叠块（已实际验证）**：MuMu 里“黎曼猜想”回答末尾自动显示收起的「参考来源 · 5 条  展开 ▼」，点一下展开显示 5 条来源（含可点链接）且按钮变「收起 ▲」，再点收回（截图字节数恢复一致）；
 - **会话持久化（已实际验证）**：服务端发一条消息后 `server/data/sessions/<sessionId>.json` 生成（含 user/assistant 消息与 `at` 时间戳）；**重启后端**后同一 sessionId 追问“我最喜欢的城市是哪里？”仍能答出上一轮说过的“杭州”，文件累计 4 条消息；客户端在 MuMu 上发“今天有什么安排”后 **force-stop Expo Go 再重开**，对话（含工具卡片与回答）从本地恢复；客户端用的 sessionId 与服务端落盘文件一致；
 - **对话记录管理 + 左侧可收起栏（含搜索/选择模式/上下收起，已实际验证）**：对话页左上角为圆形 ☰ 按钮、右上角是浅蓝「＋ 新对话」按钮（唯一的「新对话」入口，抽屉内不再放）。点 ☰ 左侧滑出抽屉：顶部「对话记录（N）」+ ⌃（点击后整块对话记录收起，「对话记录（N）」整体下移一行并变成与「长期记忆」同宽同款的灰色圆角卡片（顶部留白只保留双横线图标），下方显示「🧠 长期记忆」卡片；再点卡片展开）+ 右侧双横线（一长一短）收起图标；下方搜索框输入“zzz” → 列表显示“没有找到相关对话”、右下“找到 0 条对话”并出现清除按钮；点圆形选择按钮进入「选择对话」模式（标题变「选择对话」+ 圆形 ✕），每行显示勾选框，勾选第一条后底部按钮由禁用变红显示「删除（1）」，点 ✕ 退出；正常模式下每行显示标题/时间/消息数 + 「当前」或「切换」；底部「🧠 长期记忆」入口先收起侧栏再弹出记忆面板；点双横线图标/遮罩回聊天页；切换会话后自动收起；删除走系统确认框并同时调 `/api/sessions/delete` 清理服务端会话文件；旧版单会话 AsyncStorage 数据自动迁移为一条对话记录；
-- **服务器部署检查（已实际验证）**：`npm run build` 通过；`docker build ./server` 成功（277MB，node:22-alpine）；用真实 `server/.env` 启动容器后 `/health` 返回 `deepseek:deepseek-chat / search deepseek / map amap-mcp / memory pgvector+<embedding模型>`（当时为 `qwen3-embedding:4b`，现已切到 `0.6b`），真实 `/api/chat` 正常回复，记忆抽取入库、`/api/memory` 与容器内 healthcheck（`wget`）均正常；`docker compose config -q` 通过。容器内访问不到宿主机 127.0.0.1 的 Ollama 时，事实仍入库（无向量）并自动跳过语义召回，聊天不受影响。检查中发现并修复：`server/.env` 的 `DEEPSEEK_API_KEY`、`AMAP_MCP_KEY` 值带首尾空白，导致 Docker `--env-file` 注入后 DeepSeek 返回 401（本地 Node 解析会 trim 所以之前未暴露），已规范化本地 `.env`；
-- **未验证项**：① Docker Compose 整套一键启动（pgvector+ollama+redis+api）与阿里云实机部署、Caddy HTTPS（Redis 缓存/限流已用本机 Redis 实测，compose 里的 redis 服务仅校验了 `config`）（本机已单独验证镜像构建、容器运行、pgvector 互联与真实聊天；compose 仅校验了 `config`）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（DeepSeek Search API）与模型已有知识，航班实时票价不保证能查到，回答会如实说明，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面。
+- **服务器部署检查（已实际验证）**：`npm run build` 通过；`docker build ./server` 成功（277MB，node:22-alpine）；用真实 `server/.env` 启动容器后 `/health` 返回 `deepseek:deepseek-chat / search deepseek / map amap-mcp / memory pgvector+<embedding模型>`（现已切到云端 `qwen3.7-text-embedding-flash`），真实 `/api/chat` 正常回复，记忆抽取入库、`/api/memory` 与容器内 healthcheck（`wget`）均正常；`docker compose config -q` 通过。embedding 云端调用失败时，事实仍入库（无向量）并自动跳过语义召回，聊天不受影响。检查中发现并修复：`server/.env` 的 `DEEPSEEK_API_KEY`、`AMAP_MCP_KEY` 值带首尾空白，导致 Docker `--env-file` 注入后 DeepSeek 返回 401（本地 Node 解析会 trim 所以之前未暴露），已规范化本地 `.env`；
+- **未验证项**：① Docker Compose 整套一键启动（pgvector+redis+api）与阿里云实机部署、Caddy HTTPS（Redis 缓存/限流已用本机 Redis 实测，compose 里的 redis 服务仅校验了 `config`）（本机已单独验证镜像构建、容器运行、pgvector 互联与真实聊天；compose 仅校验了 `config`）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（DeepSeek Search API）与模型已有知识，航班实时票价不保证能查到，回答会如实说明，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面。
 
 ## 已知限制
 
@@ -409,7 +412,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - `get_current_location` 依赖 `expo-location`：Android 上需要 Google Play 服务，MuMu（无 GMS）取不到定位时会保底反问出发地；真机/有 GMS 的设备上用 GPS 位置，WGS-84 → GCJ-02 的转换在客户端完成
 - 提醒实现为“系统日历事件 + 到点提醒（alarm）”，依赖系统日历/时钟的通知权限
 - 第三方日历 App 是否显示 Cat 日历里的日程取决于其自身同步机制（例如 Fossify Calendar 使用自己的本地同步库，不实时读 CalendarProvider）
-- 长期记忆的边界：按 `deviceId` 隔离（App 重装/清空数据后视为新用户），无鉴权——知道 `deviceId` 即可读写对应记忆；只抽取稳定事实/偏好/事件/待办（每轮最多 5 条），未做全量会话摘要（`summary` 字段仍预留）；冲突更新依赖模型输出 `replaces` + 0.92 相似度合并；embedding 查询侧超时 3.5s（冷启动未预热时本轮跳过语义召回，仍注入 profile）；向量列用 `halfvec`（HNSW 对 `vector` 最多 2000 维）；切换 `EMBEDDING_MODEL`/`EMBEDDING_DIM` 时启动会自动迁移 `embedding` 列（保留文字记忆、旧向量清空，旧记忆在重新写入前没有向量、只能靠 profile 注入）
+- 长期记忆的边界：按 `deviceId` 隔离（App 重装/清空数据后视为新用户），无鉴权——知道 `deviceId` 即可读写对应记忆；只抽取稳定事实/偏好/事件/待办（每轮最多 5 条），未做全量会话摘要（`summary` 字段仍预留）；冲突更新依赖模型输出 `replaces` + 0.92 相似度合并；embedding 走云端（记忆文本会发给阿里云百炼），查询侧超时 8s，失败/超时会跳过语义召回（仍注入 profile，事实照常入库）；切换 `EMBEDDING_MODEL`/`EMBEDDING_DIM` 时启动会自动清空旧向量（`memory_meta` 检测模型变化）并按需迁移 `embedding` 列；向量列用 `halfvec`（HNSW 对 `vector` 最多 2000 维）
 - Redis 限流/配额：按 `deviceId` 计数（无鉴权，客户端换 `deviceId` 可绕过；无合法 `deviceId` 时按 IP）；Redis 不可用时 fail-open 放行；外部结果缓存为演示级——搜索缓存按「查询+条数」不区分搜索提供方，时效性强的数据最多滞后一个 TTL（搜索 10 分钟、天气 30 分钟、路线 5 分钟）；Embedding/记忆相关的 Redis 扩展（如待执行轮次持久化）尚未接入
 - 语音输入已打通（expo-audio 录音 m4a → 后端 `/api/asr/transcribe` → 阿里云 qwen3-asr-flash → 自动发送）；限制：松开后才识别（非实时上屏，长语音需整段等待）、Web 端不支持录音、MuMu 无真实麦克风时可能把环境音识别成语气词（真机效果更好）；分享入口、小组件等未实现
 

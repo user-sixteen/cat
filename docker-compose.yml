@@ -9,10 +9,10 @@ services:
       PORT: 8787
       HOST: 0.0.0.0
       DATA_DIR: /data
-      # 长期记忆：指向 compose 内的 pgvector 与 ollama 服务（可在根目录 .env 用同名变量覆盖）
+      # 长期记忆：pgvector 在 compose 内；embedding 走阿里云百炼（DASHSCOPE_API_KEY 来自 server/.env）
       DATABASE_URL: ${DATABASE_URL:-postgres://cat:cat_local_dev@pgvector:5432/cat}
-      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://ollama:11434}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://dashscope.aliyuncs.com}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3.7-text-embedding-flash}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
       # Redis：外部结果缓存 + 限流/配额
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
@@ -41,13 +41,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-
-  # 本地 embedding 模型（Ollama）；首次启动后拉模型：docker compose exec ollama ollama pull qwen3-embedding:0.6b
-  ollama:
-    image: ollama/ollama:latest
-    restart: unless-stopped
-    volumes:
-      - cat-ollama-data:/root/.ollama
 
   # 外部结果缓存 + 限流/配额（Redis 只在内网；缓存/计数丢失影响很小，AOF 可选）
   redis:
@@ -82,7 +75,6 @@ services:
 volumes:
   cat-data:
   cat-pg-data:
-  cat-ollama-data:
   cat-redis-data:
   caddy-data:
   caddy-config:

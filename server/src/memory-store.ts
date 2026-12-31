@@ -112,9 +112,21 @@ export async function initMemoryStore(): Promise<boolean> {
     }
     await p.query('CREATE INDEX IF NOT EXISTS memories_user_active_idx ON memories (user_id, active)');
     await p.query('CREATE INDEX IF NOT EXISTS memories_embedding_hnsw ON memories USING hnsw (embedding halfvec_cosine_ops)');
+    // 向量模型/维度变更检测：不同模型的向量不在同一空间，切换后清空旧向量（文字记忆保留）
+    await p.query('CREATE TABLE IF NOT EXISTS memory_meta (key text PRIMARY KEY, value text NOT NULL)');
+    const modelKey = `${config.embeddingModel}:${dim}`;
+    const metaRes = await p.query("SELECT value FROM memory_meta WHERE key = 'embedding_model'");
+    const prevModel = String((metaRes.rows[0] as { value?: string } | undefined)?.value ?? '');
+    if (!prevModel) {
+      await p.query("INSERT INTO memory_meta (key, value) VALUES ('embedding_model', $1) ON CONFLICT (key) DO NOTHING", [modelKey]);
+    } else if (prevModel !== modelKey) {
+      console.log(`[memory-store] 向量模型从 ${prevModel} 切换到 ${modelKey}，清空旧向量（保留记忆文本）`);
+      await p.query('UPDATE memories SET embedding = NULL');
+      await p.query("UPDATE memory_meta SET value = $1 WHERE key = 'embedding_model'", [modelKey]);
+    }
     pool = p;
     storeReady = true;
-    console.log(`[memory-store] PostgreSQL+pgvector 已连接（halfvec(${dim}) + HNSW）`);
+    console.log(`[memory-store] PostgreSQL+pgvector 已连接（halfvec(${dim}) + HNSW，embedding=${config.embeddingModel}）`);
     return true;
   } catch (err) {
     console.warn('[memory-store] 初始化失败，长期记忆关闭:', err instanceof Error ? err.message : err);
