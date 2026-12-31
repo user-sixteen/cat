@@ -146,7 +146,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerSearch, setDrawerSearch] = useState('');
   const [selectMode, setSelectMode] = useState(false);
-  const [recordsCollapsed, setRecordsCollapsed] = useState(false);
+  const [recordsCollapsed, setRecordsCollapsed] = useState(true);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [memoryVisible, setMemoryVisible] = useState(false);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
@@ -235,7 +235,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const openDrawer = useCallback(() => {
     setDrawerSearch('');
     setSelectMode(false);
-    setRecordsCollapsed(false);
+    setRecordsCollapsed(true);
     setSelectedIds(new Set());
     drawerAnim.setValue(0);
     setDrawerOpen(true);
