@@ -4,7 +4,7 @@
 
 - **工具分两类执行**：日历工具（`create_reminder`、`create_calendar_event`、`list_today_schedule`）在手机端由 `expo-calendar` 读写**系统日历**（Android CalendarProvider / iOS EventKit）；`web_search` 和高德地图 MCP 工具在服务端执行
 - **联网搜索**：聊天时涉及实时信息（新闻、天气、股价等）会自动调用 `web_search` 检索网上信息并附参考来源。默认使用 **DeepSeek 官方 Search API**（`POST https://api.deepseek.com/v1/tools/search`，复用 `DEEPSEEK_API_KEY`，支持 `ori_question` 搜索意图、`summary` 长摘要、`date/authority/rerank_score` 等字段，按成功请求计费约 ¥0.005/次）；也可在 `.env` 配置 Tavily / 博查 / Serper 作为替代提供方
-- **语音输入（按住说话 + 阿里云 qwen3-asr-flash）**：输入区右侧是圆形描边图标按钮（`@expo/vector-icons`：Ionicons 声音图标 / MaterialCommunityIcons 键盘图标），发送按钮为圆形蓝色上箭头；文字模式点声音图标切到语音模式，显示「按住 说话」通栏按钮（按住 ≥0.4s 松开触发识别，过短提示“按住说话，松开结束”），右侧键盘图标切回文字模式。按住时用 `expo-audio` 录音（HIGH_QUALITY，Android 为 m4a/AAC，首次会弹麦克风权限），松开后读取音频 base64 调 `mobile/src/asr.ts` 的 `transcribeAudio()` → 后端 `POST /api/asr/transcribe` → 阿里云百炼 `qwen3-asr-flash`（HTTP 非实时；Key 只放服务端），识别文本自动作为用户消息发送；识别失败/没听清在输入栏下方提示
+- **语音输入（按住说话 + 阿里云 qwen3-asr-flash；MuMu 与 Android 真机均已验证）**：输入区右侧是圆形描边图标按钮（`@expo/vector-icons`：Ionicons 声音图标 / MaterialCommunityIcons 键盘图标），发送按钮为圆形蓝色上箭头；文字模式点声音图标切到语音模式，显示「按住 说话」通栏按钮（按住 ≥0.4s 松开触发识别，过短提示“按住说话，松开结束”），右侧键盘图标切回文字模式。按住时用 `expo-audio` 录音（HIGH_QUALITY，Android 为 m4a/AAC，首次会弹麦克风权限），松开后读取音频 base64 调 `mobile/src/asr.ts` 的 `transcribeAudio()` → 后端 `POST /api/asr/transcribe` → 阿里云百炼 `qwen3-asr-flash`（HTTP 非实时；Key 只放服务端），识别文本自动作为用户消息发送；识别失败/没听清在输入栏下方提示
 - **可收起左侧栏（DeepSeek 手机端风格）**：对话页左上角是圆形 ☰ 按钮，右上角是浅蓝「＋ 新对话」按钮（唯一的「新对话」入口）。点 ☰ 左侧滑入抽屉（约 82% 宽 + 半透明遮罩，滑入动画）：顶部固定一行留白，只在右上角放双横线（一长一短）收起图标，点它或遮罩关闭侧栏；第二行是灰色圆角卡片「对话记录」（左侧标题、右侧 ⌃/⌄ 对齐右侧）——**对话记录默认收起**，打开抽屉时显示「对话记录 ⌄」+「🧠 长期记忆 ›」两张同宽同款卡片；点「对话记录」卡片展开（卡片样式保持不变、箭头变 ⌃），卡片下方依次是搜索框 + 右侧圆形「选择」按钮、会话列表、底部「🧠 长期记忆」卡片；再点卡片收起。搜索框“搜索对话内容…”按标题和消息正文过滤（有关键词时显示清除按钮，底部“找到 N 条 / 共 N 条对话”，无结果显示“没有找到相关对话”）；圆形「选择」按钮进入「选择对话」模式（标题变「选择对话」+ 右侧圆形 ✕ 退出，列表每行勾选框，底部「全选 / 🗑 删除（N）」，删除前系统确认）；正常模式每行显示标题/时间/消息数 +「当前」或「切换」按钮；点「🧠 长期记忆」先收起侧栏再弹出记忆面板；点遮罩、双横线、切换会话或新建对话后自动收起
 - **每日一句**：空会话欢迎页（“你好，我是 Cat”）标题下方显示一张每日一句卡片，日期和星期由手机本地时间生成（如「今天是12月29日，星期二，新的一天，愿你心里有光，眼里有景，忙有所值，闲有所趣，所求皆如愿，所行皆坦途。」），寄语先用固定文案，后续可替换为服务端 AI 生成（不带长期记忆）
 - **参考来源折叠块**：回答末尾的“参考来源 / 参考资料 / 资料来源 / 信息来源”段落会自动抽出来渲染成默认收起的折叠块（标题「参考来源 · N 条」+ 右侧「展开 ▼」），点一下展开来源列表（可点链接）并变为「收起 ▲」，再点收回；旧对话记录里的来源段也会自动折叠
@@ -428,7 +428,10 @@ docker compose down              # 停止并删除容器（数据卷保留；加
   - 搜索配额：临时 `SEARCH_DAILY_QUOTA=1`，连续问“上海今天天气怎么样”“北京今天天气怎么样” → 第 1 次 `web_search` 成功；第 2 次 `web_search` 工具结果为 `ok=false：联网搜索配额已用完`，模型如实说明并改用 `maps_weather` 回答；Redis `cat:quota:search:day:2026-12-29`=2；
   - fail-open：把 `REDIS_URL` 指向不可达端口启动临时实例 → `/health` 为 `"redis":"off"`，连续两次请求（限流设为 1/min）都正常回复、不触发 429；
   - 测试用的缓存/计数键与测试会话、测试记忆均已清理；
-- **语音输入（按住说话 → 识别 → 发送，已实际验证）**：MuMu 里点声音图标切到语音模式，首次按住弹出系统麦克风权限（Expo Go 录音）→ 允许后按住约 1.6s 松开：后端日志 `[asr] 识别成功（2 字，language=zh）`（MuMu 录到环境音识别为“嗯。”），App 自动把识别文本作为用户消息发出（气泡“嗯。”）→ 助手正常流式回复并带参考来源；键盘图标切回文字模式正常。修复：权限弹窗期间松手导致 `prepareToRecordAsync` 报 `AudioRecorder has already been prepared`，已在松手/失败路径 reset recorder 并对 `already been prepared` 自动 stop 重试；m4a/AAC 音频经后端 `qwen3-asr-flash` 识别正常
+- **语音输入（按住说话 → 识别 → 发送，已实际验证，MuMu + Android 真机）**：
+  - MuMu 里点声音图标切到语音模式，首次按住弹出系统麦克风权限（Expo Go 录音）→ 允许后按住约 1.6s 松开：后端日志 `[asr] 识别成功（2 字，language=zh）`（MuMu 无真实麦克风，录到环境音识别为“嗯。”），App 自动把识别文本作为用户消息发出（气泡“嗯。”）→ 助手正常流式回复并带参考来源；键盘图标切回文字模式正常。
+  - **Android 真机（Expo Go，连接云端 `http://<公网IP>:8787`）实测跑通语音**：按住说话 → 麦克风权限允许 → 录音（expo-audio，m4a/AAC）→ 松开后经后端 `/api/asr/transcribe` 调 `qwen3-asr-flash` 识别 → 文本正常返回并自动作为消息发送，真机麦克风识别效果正常；
+  - 修复：权限弹窗期间松手导致 `prepareToRecordAsync` 报 `AudioRecorder has already been prepared`，已在松手/失败路径 reset recorder 并对 `already been prepared` 自动 stop 重试；m4a/AAC 音频经后端 `qwen3-asr-flash` 识别正常
 - **语音识别 ASR（已实际验证）**：`server/.env` 填入 `DASHSCOPE_API_KEY`（`ASR_MODEL=qwen3-asr-flash`）后，用 Windows SAPI 生成中文测试音频（“今天深圳天气怎么样”，131KB wav）：
   - `curl -X POST -F "audio=@asr_test.wav" http://127.0.0.1:8787/api/asr/transcribe` → `{"ok":true,"text":"今天深圳天气怎么样？","language":"zh","model":"qwen3-asr-flash"}`；
   - JSON base64 方式同样返回 200 和相同文本；
@@ -462,7 +465,7 @@ docker compose down              # 停止并删除容器（数据卷保留；加
 - 第三方日历 App 是否显示 Cat 日历里的日程取决于其自身同步机制（例如 Fossify Calendar 使用自己的本地同步库，不实时读 CalendarProvider）
 - 长期记忆的边界：按 `deviceId` 隔离（App 重装/清空数据后视为新用户），无鉴权——知道 `deviceId` 即可读写对应记忆；只抽取稳定事实/偏好/事件/待办（每轮最多 5 条），未做全量会话摘要（`summary` 字段仍预留）；冲突更新依赖模型输出 `replaces` + 0.92 相似度合并；embedding 走云端（记忆文本会发给阿里云百炼），查询侧超时 8s，失败/超时会跳过语义召回（仍注入 profile，事实照常入库）；切换 `EMBEDDING_MODEL`/`EMBEDDING_DIM` 时启动会自动清空旧向量（`memory_meta` 检测模型变化）并按需迁移 `embedding` 列；向量列用 `halfvec`（HNSW 对 `vector` 最多 2000 维）
 - Redis 限流/配额：按 `deviceId` 计数（无鉴权，客户端换 `deviceId` 可绕过；无合法 `deviceId` 时按 IP）；Redis 不可用时 fail-open 放行；外部结果缓存为演示级——搜索缓存按「查询+条数」不区分搜索提供方，时效性强的数据最多滞后一个 TTL（搜索 10 分钟、天气 30 分钟、路线 5 分钟）；Embedding/记忆相关的 Redis 扩展（如待执行轮次持久化）尚未接入
-- 语音输入已打通（expo-audio 录音 m4a → 后端 `/api/asr/transcribe` → 阿里云 qwen3-asr-flash → 自动发送）；限制：松开后才识别（非实时上屏，长语音需整段等待）、Web 端不支持录音、MuMu 无真实麦克风时可能把环境音识别成语气词（真机效果更好）；分享入口、小组件等未实现
+- 语音输入已打通并在 Android 真机验证（expo-audio 录音 m4a → 后端 `/api/asr/transcribe` → 阿里云 qwen3-asr-flash → 自动发送）；限制：松开后才识别（非实时上屏，长语音需整段等待）、Web 端不支持录音、MuMu 模拟器无真实麦克风时可能把环境音识别成语气词（真机识别正常）；分享入口、小组件等未实现
 
 ## 后续可加（按优先级）
 
