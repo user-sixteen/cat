@@ -3,6 +3,7 @@
 services:
   api:
     build: ./server
+    image: cat-server:latest
     restart: unless-stopped
     env_file:
       - path: ./server/.env
