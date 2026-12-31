@@ -372,6 +372,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
   - 环境：Docker 容器 `cat-pgvector`（PostgreSQL 17.12 + pgvector 1.0.0，监听 `127.0.0.1:5432`）；向量走阿里云百炼 `qwen3.7-text-embedding-flash`（1024 维，原生接口，复用 `DASHSCOPE_API_KEY`）；启动日志 `[memory-store] PostgreSQL+pgvector 已连接（halfvec(1024) + HNSW，embedding=qwen3.7-text-embedding-flash）`、`[embedding] 云端模型可用 qwen3.7-text-embedding-flash（1024 维）`；`/health` 返回 `"memory":"pgvector+qwen3.7-text-embedding-flash"`；`memory_meta` 记录 `embedding_model=qwen3.7-text-embedding-flash:1024`；
   - 抽取（真实 DeepSeek + 云端 embedding）：测试设备说“我叫小张，常住深圳，我不吃辣，我养了一只叫豆豆的猫。” → 异步抽取 4 条入库（每条 1024 维，`vector_dims(embedding)=1024`）；
   - 跨会话语义召回：写入一条 importance=3 的“用户喜欢在周末去爬山”（云端 embedding 入库）后，新会话问“我周末一般喜欢做什么？” → 回答“你周末一般喜欢去爬山…”（importance=3 不在常驻 profile，走的是云端向量 + pgvector 相似度召回）；
+  - 记忆使用规则强化：测试“我下个月什么计划”发现模型只查了日历并回复“只能查某一天，没有日程”，没有提记忆里“用户计划下个月去日本大阪旅行”；已强化注入提示（明确：笼统问计划/安排且日历没查到时必须结合相关记忆回答，并说“你之前提到过…”）。复测同一问题（模拟日历返回 2027-01-01 无日程）→ 回答“日历里 1 月 1 日暂时没有记录。你之前提到过，计划下个月去日本大阪旅行…”，并提示可帮忙记成日程/提醒；
   - 阈值校准（云端实测）：相关查询余弦相似度 0.556~0.676（宠物→猫 0.676 / 住哪→深圳 0.656 / 名字→小张 0.650 / 饮食忌口→不吃辣 0.556 / 周末→爬山 0.667），不相关最高 0.570（宠物→小张）、“今天天气”最高 0.474；据此把 `MEMORY_MIN_SIMILARITY` 定为 0.52；
   - 冲突更新（逻辑未变，此前本地模型时代验证）：说“我上个月搬到上海了” → 模型输出 `replaces` 覆盖旧条目；`POST /api/memory/delete` 删除 1 条 / 清空全部后新会话不再记起；
   - MuMu 界面：左上角 ☰ 打开侧栏 → 点「🧠 长期记忆」→ 底部面板显示记忆（内容、类型、时间），点右侧「删除」弹系统确认框，确认后面板与数据库同步；底部红色「清空全部（N）」可用；空列表提示“还没有长期记忆…”；
