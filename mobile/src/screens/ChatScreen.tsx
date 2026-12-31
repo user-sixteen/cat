@@ -694,10 +694,11 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
           <Ionicons name="menu" size={20} color={colors.text} />
         </Pressable>
         <Pressable
-          style={({ pressed }) => [styles.toolbarBtn, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.toolbarNewBtn, pressed && styles.pressed]}
           onPress={startNewConversation}
         >
-          <Text style={styles.toolbarBtnText}>＋ 新对话</Text>
+          <Ionicons name="add" size={16} color={colors.primary} />
+          <Text style={styles.toolbarNewBtnText}>新对话</Text>
         </Pressable>
       </View>
       <FlatList
@@ -887,34 +888,24 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
             )}
 
             {!recordsCollapsed && !selectMode && (
-              <View style={styles.drawerSearchBox}>
-                <Ionicons name="search" size={16} color={colors.faint} />
-                <TextInput
-                  style={styles.drawerSearchInput}
-                  value={drawerSearch}
-                  onChangeText={setDrawerSearch}
-                  placeholder="搜索对话内容…"
-                  placeholderTextColor={colors.faint}
-                  returnKeyType="search"
-                  autoCorrect={false}
-                />
-                {drawerSearch.length > 0 && (
-                  <Pressable onPress={() => setDrawerSearch('')} hitSlop={8}>
-                    <Ionicons name="close-circle" size={16} color={colors.faint} />
-                  </Pressable>
-                )}
-              </View>
-            )}
-
-            {!recordsCollapsed && !selectMode && (
-              <View style={styles.drawerActionsRow}>
-                <Pressable
-                  style={({ pressed }) => [styles.drawerNewBtn, pressed && styles.pressed]}
-                  onPress={startNewConversation}
-                >
-                  <Ionicons name="add" size={18} color={colors.primary} />
-                  <Text style={styles.drawerNewBtnText}>新对话</Text>
-                </Pressable>
+              <View style={styles.drawerSearchRow}>
+                <View style={styles.drawerSearchBox}>
+                  <Ionicons name="search" size={16} color={colors.faint} />
+                  <TextInput
+                    style={styles.drawerSearchInput}
+                    value={drawerSearch}
+                    onChangeText={setDrawerSearch}
+                    placeholder="搜索对话内容…"
+                    placeholderTextColor={colors.faint}
+                    returnKeyType="search"
+                    autoCorrect={false}
+                  />
+                  {drawerSearch.length > 0 && (
+                    <Pressable onPress={() => setDrawerSearch('')} hitSlop={8}>
+                      <Ionicons name="close-circle" size={16} color={colors.faint} />
+                    </Pressable>
+                  )}
+                </View>
                 <Pressable
                   style={({ pressed }) => [styles.drawerSelectBtn, pressed && styles.pressed]}
                   onPress={enterSelectMode}
@@ -1461,6 +1452,16 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   toolbarBtnText: { fontSize: 12, fontWeight: '600', color: colors.text },
+  toolbarNewBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: colors.primarySoft,
+  },
+  toolbarNewBtnText: { fontSize: 13, fontWeight: '700', color: colors.primary },
   drawerRoot: { flex: 1, flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.35)' },
   drawerMask: { flex: 1 },
   drawerPanel: {
@@ -1523,36 +1524,24 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.bg,
   },
-  drawerSearchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginHorizontal: 14,
-    marginBottom: 10,
-    paddingHorizontal: 12,
-    height: 38,
-    borderRadius: 999,
-    backgroundColor: colors.bg,
-  },
-  drawerSearchInput: { flex: 1, fontSize: 14, color: colors.text, paddingVertical: 0 },
-  drawerActionsRow: {
+  drawerSearchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 14,
     marginBottom: 10,
   },
-  drawerNewBtn: {
+  drawerSearchBox: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: colors.primarySoft,
+    gap: 8,
+    paddingHorizontal: 12,
+    height: 40,
+    borderRadius: 999,
+    backgroundColor: colors.bg,
   },
-  drawerNewBtnText: { fontSize: 14, fontWeight: '700', color: colors.primary },
+  drawerSearchInput: { flex: 1, fontSize: 14, color: colors.text, paddingVertical: 0 },
   drawerSelectBtn: {
     width: 40,
     height: 40,
