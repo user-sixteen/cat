@@ -1481,7 +1481,7 @@ const styles = StyleSheet.create({
   drawerExpandedTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 6,
     marginBottom: 6,
