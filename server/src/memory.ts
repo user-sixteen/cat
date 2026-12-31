@@ -13,7 +13,7 @@ const KIND_LABELS: Record<string, string> = {
 
 const MAX_FACTS_PER_TURN = 5;
 const MAX_FACT_CHARS = 160;
-/** importance 达到这个值的记忆常驻注入；其余按 Qwen3-Embedding 语义相似度按需召回 */
+/** importance 达到这个值的记忆常驻注入；其余按云端向量（qwen3.7-text-embedding-flash）语义相似度按需召回 */
 const PROFILE_MIN_IMPORTANCE = 4;
 const PROFILE_CHAR_BUDGET = 800;
 const RELATED_CHAR_BUDGET = 500;
@@ -186,7 +186,7 @@ export function scheduleMemoryIngest(input: {
 
 /**
  * 构造注入 system prompt 的长期记忆段落：
- * 结构化记忆（最近 N 条）+ 本地 Qwen3-Embedding 语义召回（向量与用户问题相关时才加）
+ * 结构化 profile（importance≥4 常驻）+ 云端 qwen3.7-text-embedding-flash 语义召回（相似度 ≥ 阈值才加）
  */
 export async function buildMemoryPrompt(userId: string, userMessage: string): Promise<string> {
   if (!config.databaseUrl || !memoryStoreStatus().ready) return '';

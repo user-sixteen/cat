@@ -8,11 +8,11 @@ import type { ChatMessage } from './types.js';
 const MAX_STORED_MESSAGES = 500;
 
 export interface StoredMessage extends ChatMessage {
-  /** 消息写入（完成）时间，UTC ISO 字符串；后续长期记忆抽取按时间排序用 */
+  /** 消息写入（完成）时间，UTC ISO 字符串 */
   at: string;
 }
 
-/** 长期记忆预留位：以后从对话里抽取出的结构化记忆可存这里 */
+/** 会话级预留的记忆条目结构（当前长期记忆存在 PostgreSQL + pgvector 的 memories 表，此字段仅保留兼容/备用） */
 export interface MemoryItem {
   id: string;
   kind: string;
@@ -25,9 +25,9 @@ export interface StoredSession {
   createdAt: string;
   updatedAt: string;
   messages: StoredMessage[];
-  /** 预留：对话摘要（长期记忆的滚动摘要） */
+  /** 预留：会话滚动摘要（当前未启用；长期记忆的抽取结果不存这里） */
   summary?: string;
-  /** 预留：从对话里抽取的结构化记忆 */
+  /** 预留：会话级结构化记忆（当前未使用，长期记忆见 memory-store.ts） */
   memories?: MemoryItem[];
 }
 
@@ -118,7 +118,7 @@ export function appendMessages(sessionId: string, messages: ChatMessage[]): void
   persist(session);
 }
 
-/** 预留接口：后续长期记忆模块用它写对话摘要 / 结构化记忆 */
+/** 预留接口：写入会话摘要等预留字段（当前长期记忆模块使用 PostgreSQL 的 memories 表，不调用此函数） */
 export function updateSessionMemory(sessionId: string, patch: { summary?: string; memories?: MemoryItem[] }): void {
   const session = load(sessionId);
   if (patch.summary !== undefined) session.summary = patch.summary;
@@ -127,7 +127,7 @@ export function updateSessionMemory(sessionId: string, patch: { summary?: string
   persist(session);
 }
 
-/** 列出已落盘的所有会话（供后续多会话/记忆管理使用） */
+/** 列出内存缓存中的会话 id */
 export function listSessionIds(): string[] {
   return [...cache.keys()];
 }

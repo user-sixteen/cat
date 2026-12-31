@@ -1,3 +1,5 @@
+# Cat 后端部署编排：api（Hono）+ pgvector（长期记忆）+ redis（缓存/限流）+ 可选 caddy（域名 HTTPS）
+# embedding / 对话 / 搜索 / ASR 均走云端（百炼 / DeepSeek / 高德），不需要本地模型容器
 services:
   api:
     build: ./server
@@ -6,16 +8,16 @@ services:
       - path: ./server/.env
         required: false
     environment:
+      # 容器内覆盖：数据目录挂卷；数据库/Redis 走 compose 内网；embedding 走云端
       PORT: 8787
       HOST: 0.0.0.0
       DATA_DIR: /data
-      # 长期记忆：pgvector 在 compose 内；embedding 走阿里云百炼（DASHSCOPE_API_KEY 来自 server/.env）
       DATABASE_URL: ${DATABASE_URL:-postgres://cat:cat_local_dev@pgvector:5432/cat}
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://dashscope.aliyuncs.com}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3.7-text-embedding-flash}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
-      # Redis：外部结果缓存 + 限流/配额
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      # 其余 Key（DEEPSEEK_API_KEY / DASHSCOPE_API_KEY / AMAP_MCP_KEY 等）来自 server/.env
     volumes:
       - cat-data:/data
     ports:
@@ -26,11 +28,11 @@ services:
       timeout: 5s
       retries: 3
 
-  # 长期记忆：PostgreSQL + pgvector（sql 里用 halfvec(1024) + HNSW，维度随 EMBEDDING_DIM）
+  # 长期记忆数据库：PostgreSQL 17 + pgvector（memories 表 halfvec(1024) + HNSW，memory_meta 记录向量模型）
   pgvector:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
-    # 小内存机器（1GiB）够用：限制共享缓冲
+    # 小内存机器（1GiB）友好：限制共享缓冲/工作内存
     command: ["postgres", "-c", "shared_buffers=64MB", "-c", "work_mem=4MB"]
     environment:
       POSTGRES_USER: ${PG_USER:-cat}
@@ -44,7 +46,7 @@ services:
       timeout: 5s
       retries: 5
 
-  # 外部结果缓存 + 限流/配额（Redis 只在内网；缓存/计数丢失影响很小，AOF 可选）
+  # 外部结果缓存（web_search / 高德工具）+ 按设备限流 / 每日搜索配额（Redis 只在内网；AOF 持久化）
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -57,7 +59,8 @@ services:
       timeout: 5s
       retries: 5
 
-  # 有域名后启用：DOMAIN=api.example.com docker compose --profile caddy up -d --build
+  # 可选：有域名后启用 HTTPS 反向代理（自动申请/续期证书，反代到 api:8787）
+  # 用法：DOMAIN=api.example.com docker compose --profile caddy up -d --build
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -75,8 +78,8 @@ services:
       - api
 
 volumes:
-  cat-data:
-  cat-pg-data:
-  cat-redis-data:
-  caddy-data:
-  caddy-config:
+  cat-data:       # 会话历史 JSON（/data/sessions）
+  cat-pg-data:    # PostgreSQL 数据（长期记忆 memories / memory_meta）
+  cat-redis-data: # Redis AOF（缓存与限流计数）
+  caddy-data:     # Caddy 证书
+  caddy-config:   # Caddy 配置

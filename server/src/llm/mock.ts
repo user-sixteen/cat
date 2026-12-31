@@ -200,7 +200,7 @@ export const mockProvider: LLMProvider = {
       return;
     }
     if (/(搜索|搜一下|搜搜|查一下|查查|最新|新闻|天气|股价|比分|热搜|联网)/.test(text)) {
-      yield* streamText('（离线演示模式）联网搜索已关闭，点击输入框下方的「联网搜索」按钮开启后再试。');
+      yield* streamText('（离线演示模式）联网搜索已关闭，点击输入框上方的「联网搜索」按钮开启后再试。');
       return;
     }
 

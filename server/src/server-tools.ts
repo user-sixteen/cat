@@ -108,7 +108,7 @@ function extractDistanceMeters(text: string): number {
   }
 }
 
-/** 生成高德路线规划链接：amapuri://route/plan/?...&t=<0 驾车 1 公交 2 步行 3 骑行 4 火车> */
+/** 生成高德路线规划链接：amapuri://route/plan/?...&t=<0 驾车 1 公交 2 步行 3 骑行 4 火车 10 飞机> */
 function buildAmapPlanUri(mode: number, args: Record<string, unknown>): string | null {
   const originKey = coordKey(args.origin);
   const destKey = coordKey(args.destination);

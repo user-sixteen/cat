@@ -91,7 +91,7 @@ export async function streamChat(opts: {
   message: string;
   /** 当前设备标识：服务端长期记忆按它隔离用户 */
   deviceId?: string;
-  /** 是否启用联网搜索（默认 true，对应输入框下方的「联网搜索」按钮） */
+  /** 是否启用联网搜索（默认 true，对应输入框上方的「联网搜索」按钮） */
   webSearch?: boolean;
   signal?: AbortSignal;
   onEvent: (event: ServerEvent) => void;

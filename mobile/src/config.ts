@@ -2,7 +2,8 @@ import { Platform } from 'react-native';
 
 declare const process: { env: { EXPO_PUBLIC_API_BASE?: string } };
 
-// iOS 模拟器 / Web 用 localhost；Android 模拟器用 10.0.2.2 访问宿主机
+// 默认值：iOS 模拟器 / Web 用 localhost；Android 模拟器用 10.0.2.2 访问宿主机
+// MuMu 模拟器：用 127.0.0.1 + adb reverse；真机：用电脑局域网 IP（EXPO_PUBLIC_API_BASE）
 const fallback = Platform.select({
   android: 'http://10.0.2.2:8787',
   default: 'http://localhost:8787',

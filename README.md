@@ -14,7 +14,7 @@
 - **高德地图 MCP**：在 `server/.env` 填 `AMAP_MCP_KEY`（高德开放平台「Web服务」类型 Key）后，服务端用官方 MCP SDK 连接 `https://mcp.amap.com/mcp`，把地址解析、地点/周边搜索、驾车/公交/步行路线、天气、导航链接 8 个工具暴露给模型；问路时模型会自己先 `maps_geo` 转坐标再 `maps_direction_*` 规划路线
 - Agent 循环是“可挂起”的两段式：服务端发现手机端工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 把结果回传，服务端继续流式回答；服务端工具（`web_search`）在循环里当场执行并把结果回填给模型
 - 没配 `DEEPSEEK_API_KEY` 时自动进入**离线 mock 模式**，不花钱也能把整条链路跑通
-- 已预留阿里云 Docker 部署（Dockerfile + docker-compose + Caddy HTTPS）
+- 已内置阿里云 Docker 部署（Dockerfile + docker-compose + Caddy HTTPS）
 
 ## 目录结构
 
@@ -37,11 +37,11 @@
 │           └── ScheduleScreen.tsx  # 系统日历的今日日程/提醒，可删除
 ├── server/                  # Hono + Node + TypeScript
 │   ├── src/
-│   │   ├── index.ts         # 路由：/health /api/chat /api/chat/resume /api/memory /api/memory/delete /api/asr/transcribe(预留)
+│   │   ├── index.ts         # 路由：/health /api/chat /api/chat/resume /api/memory /api/memory/delete /api/asr/transcribe
 │   │   ├── agent.ts         # 可挂起的 Agent 循环（startRun / resumeRun），注入长期记忆、结束后异步抽取
 │   │   ├── tools.ts         # 4 个工具的 Schema + 手机端工具名单
 │   │   ├── server-tools.ts  # 服务端执行的工具（web_search + 高德地图 MCP 工具适配）
-│   │   ├── session-store.ts # 会话历史落盘：data/sessions/<sessionId>.json（带时间戳，预留 summary 给会话滚动摘要）
+│   │   ├── session-store.ts # 会话历史落盘：data/sessions/<sessionId>.json（带时间戳；summary/memories 仅预留，长期记忆存 PostgreSQL）
 │   │   ├── memory.ts        # 长期记忆：异步抽取 / 冲突覆盖（replaces）/ 注入构造（profile + 语义召回）
 │   │   ├── memory-store.ts  # PostgreSQL + pgvector：memories 表（halfvec(1024) + HNSW）；memory_meta 记录向量模型，切换模型/维度时自动清旧向量
 │   │   ├── embeddings.ts    # 云端向量：阿里云百炼 qwen3.7-text-embedding-flash（query 带 instruct / document、batch 20、超时降级）
