@@ -4,8 +4,8 @@
 
 - **工具分两类执行**：日历工具（`create_reminder`、`create_calendar_event`、`list_today_schedule`）在手机端由 `expo-calendar` 读写**系统日历**（Android CalendarProvider / iOS EventKit）；`web_search` 和高德地图 MCP 工具在服务端执行
 - **联网搜索**：聊天时涉及实时信息（新闻、天气、股价等）会自动调用 `web_search` 检索网上信息并附参考来源。默认使用 **DeepSeek 官方 Search API**（`POST https://api.deepseek.com/v1/tools/search`，复用 `DEEPSEEK_API_KEY`，支持 `ori_question` 搜索意图、`summary` 长摘要、`date/authority/rerank_score` 等字段，按成功请求计费约 ¥0.005/次）；也可在 `.env` 配置 Tavily / 博查 / Serper 作为替代提供方
-- **语音输入（按住说话 + 阿里云 qwen3-asr-flash）**：输入区右侧是圆形描边图标按钮（`@expo/vector-icons`：Ionicons 声音图标 / MaterialCommunityIcons 键盘图标），发送按钮为圆形蓝色上箭头；文字模式点声音图标切到语音模式，显示「按住 说话」通栏按钮（按住 ≥0.4s 松开触发识别，过短提示“按住说话，松开结束”），右侧键盘图标切回文字模式。按住时用 `expo-audio` 录音（HIGH_QUALITY，Android 为 m4a/AAC，首次会弹麦克风权限），松开后读取音频 base64 调 `mobile/src/asr.ts` 的 `transcribeAudio()` → 后端 `POST /api/asr/transcribe` → 阿里云百炼 `qwen3-asr-flash`（HTTP 非实时；Key 只放服务端），识别文本自动填入并发送；识别失败/没听清在输入栏下方提示
-- **可收起左侧栏（DeepSeek 手机端风格）**：对话页左上角是圆形 ☰ 菜单按钮，点开左侧滑入抽屉（约 82% 宽 + 半透明遮罩）：**对话记录默认收起**（每次打开抽屉直接显示两张卡片），点「对话记录」卡片/标题可展开/收起整块对话记录；顶部一行始终留白（只保留右上角双横线图标），第二行「对话记录」**展开/收起都保持同款灰色圆角卡片**（左侧标题、右侧 ⌃/⌄ 对齐右侧），展开时卡片下方才是搜索框与列表：收起后整块下移一行：顶部原来位置留白（只保留右上角双横线收起图标），下方「对话记录」变成和「长期记忆」同宽同款的灰色圆角卡片（左侧标题 + 右侧 ⌄），再下面是「🧠 长期记忆」卡片；展开时恢复为普通标题行；右侧是双横线（一长一短）收起图标，对应原「‹ 收起」按钮，点它/遮罩关闭侧栏。抽屉内含：**搜索框**（“搜索对话内容…”，按标题和消息正文过滤，无结果显示“没有找到相关对话”+ 清除按钮）、圆形「选择」按钮（在搜索框右侧；进入「选择对话」模式：标题变「选择对话」+ 圆形 ✕ 退出，列表每行勾选框，底部「全选 / 🗑 删除（N）」，删除前系统确认）、会话列表（标题/时间/消息数 + 当前标签或「切换」按钮）、底部「🧠 长期记忆」入口（先收起侧栏再打开记忆面板）。点遮罩、双横线图标、切换会话或新建对话后自动收起；抽屉内不再有「新对话」按钮，新对话统一用对话页右上角的浅蓝「＋ 新对话」按钮；原顶部「对话记录」行和输入框上方「长期记忆」胶囊已移除
+- **语音输入（按住说话 + 阿里云 qwen3-asr-flash）**：输入区右侧是圆形描边图标按钮（`@expo/vector-icons`：Ionicons 声音图标 / MaterialCommunityIcons 键盘图标），发送按钮为圆形蓝色上箭头；文字模式点声音图标切到语音模式，显示「按住 说话」通栏按钮（按住 ≥0.4s 松开触发识别，过短提示“按住说话，松开结束”），右侧键盘图标切回文字模式。按住时用 `expo-audio` 录音（HIGH_QUALITY，Android 为 m4a/AAC，首次会弹麦克风权限），松开后读取音频 base64 调 `mobile/src/asr.ts` 的 `transcribeAudio()` → 后端 `POST /api/asr/transcribe` → 阿里云百炼 `qwen3-asr-flash`（HTTP 非实时；Key 只放服务端），识别文本自动作为用户消息发送；识别失败/没听清在输入栏下方提示
+- **可收起左侧栏（DeepSeek 手机端风格）**：对话页左上角是圆形 ☰ 按钮，右上角是浅蓝「＋ 新对话」按钮（唯一的「新对话」入口）。点 ☰ 左侧滑入抽屉（约 82% 宽 + 半透明遮罩，滑入动画）：顶部固定一行留白，只在右上角放双横线（一长一短）收起图标，点它或遮罩关闭侧栏；第二行是灰色圆角卡片「对话记录」（左侧标题、右侧 ⌃/⌄ 对齐右侧）——**对话记录默认收起**，打开抽屉时显示「对话记录 ⌄」+「🧠 长期记忆 ›」两张同宽同款卡片；点「对话记录」卡片展开（卡片样式保持不变、箭头变 ⌃），卡片下方依次是搜索框 + 右侧圆形「选择」按钮、会话列表、底部「🧠 长期记忆」卡片；再点卡片收起。搜索框“搜索对话内容…”按标题和消息正文过滤（有关键词时显示清除按钮，底部“找到 N 条 / 共 N 条对话”，无结果显示“没有找到相关对话”）；圆形「选择」按钮进入「选择对话」模式（标题变「选择对话」+ 右侧圆形 ✕ 退出，列表每行勾选框，底部「全选 / 🗑 删除（N）」，删除前系统确认）；正常模式每行显示标题/时间/消息数 +「当前」或「切换」按钮；点「🧠 长期记忆」先收起侧栏再弹出记忆面板；点遮罩、双横线、切换会话或新建对话后自动收起
 - **每日一句**：空会话欢迎页（“你好，我是 Cat”）标题下方显示一张每日一句卡片，日期和星期由手机本地时间生成（如「今天是12月29日，星期二，新的一天，愿你心里有光，眼里有景，忙有所值，闲有所趣，所求皆如愿，所行皆坦途。」），寄语先用固定文案，后续可替换为服务端 AI 生成（不带长期记忆）
 - **参考来源折叠块**：回答末尾的“参考来源 / 参考资料 / 资料来源 / 信息来源”段落会自动抽出来渲染成默认收起的折叠块（标题「参考来源 · N 条」+ 右侧「展开 ▼」），点一下展开来源列表（可点链接）并变为「收起 ▲」，再点收回；旧对话记录里的来源段也会自动折叠
 - **联网搜索开关**：输入框上方有「🌐 联网搜索（开启）/（关闭）」胶囊按钮（默认开启、蓝色高亮；点击关闭后变灰显示“🌐 联网搜索（关闭）”，再点恢复“🌐 联网搜索（开启）”）。**开启时本轮强制搜索**（不分场景）：提示词要求“无论问什么都先调用 web_search 至少一次”，同时服务端在第一步用 `tool_choice: {"type":"function","function":{"name":"web_search"}}` 强制模型先调 `web_search`（若上游不支持对象形式的 tool_choice 会自动退回 `auto` 重试一次），之后恢复正常循环。关闭时本轮 `/api/chat` 带 `webSearch: false`，服务端不下发 `web_search` 工具、提示词注明“联网搜索已关闭”，模型会如实告知并提示用户打开按钮
@@ -22,7 +22,7 @@
 .
 ├── mobile/                  # Expo（React Native + TypeScript）
 │   ├── App.tsx              # 顶栏 + 标签页（对话 / 日程）
-│   ├── app.json             # 含 expo-calendar 插件与 iOS 日历权限文案
+│   ├── app.json             # 含 expo-calendar（日历权限）与 expo-audio（麦克风权限）插件配置
 │   ├── .env.example
 │   └── src/
 │       ├── api.ts           # fetch + SSE 解析 + /api/chat、/api/chat/resume、/api/sessions、/api/memory；429 JSON error 直接展示
@@ -33,14 +33,14 @@
 │       ├── config.ts        # API_BASE（EXPO_PUBLIC_API_BASE）
 │       ├── theme.ts
 │       └── screens/
-│           ├── ChatScreen.tsx      # 流式对话、工具卡片、参考来源折叠块、每日一句、可收起左侧栏（对话记录 + 长期记忆入口）、记忆面板
+│           ├── ChatScreen.tsx      # 流式对话、工具卡片、参考来源折叠块、每日一句、按住说话录音、可收起左侧栏（对话记录 + 长期记忆入口）、记忆面板
 │           └── ScheduleScreen.tsx  # 系统日历的今日日程/提醒，可删除
 ├── server/                  # Hono + Node + TypeScript
 │   ├── src/
 │   │   ├── index.ts         # 路由：/health /api/chat /api/chat/resume /api/memory /api/memory/delete /api/asr/transcribe
 │   │   ├── agent.ts         # 可挂起的 Agent 循环（startRun / resumeRun），注入长期记忆、结束后异步抽取
 │   │   ├── tools.ts         # 4 个工具的 Schema + 手机端工具名单
-│   │   ├── server-tools.ts  # 服务端执行的工具（web_search + 高德地图 MCP 工具适配）
+│   │   ├── server-tools.ts  # 服务端执行的工具（web_search + 高德地图 MCP 工具适配）+ Redis 结果缓存 + 搜索配额
 │   │   ├── session-store.ts # 会话历史落盘：data/sessions/<sessionId>.json（带时间戳；summary/memories 仅预留，长期记忆存 PostgreSQL）
 │   │   ├── memory.ts        # 长期记忆：异步抽取 / 冲突覆盖（replaces）/ 注入构造（profile + 语义召回）
 │   │   ├── memory-store.ts  # PostgreSQL + pgvector：memories 表（halfvec(1024) + HNSW）；memory_meta 记录向量模型，切换模型/维度时自动清旧向量
@@ -73,6 +73,7 @@ npm install
 cp .env.example .env
 # 方式 A（离线 mock，不花钱）：保持 DEEPSEEK_API_KEY 为空，或写 LLM_MODE=mock
 # 方式 B（真实模型）：编辑 .env，填入 DEEPSEEK_API_KEY=sk-xxx
+#   想启用长期记忆/语音/地图，再填 DASHSCOPE_API_KEY（embedding+ASR 共用）、AMAP_MCP_KEY
 npm run dev
 ```
 
@@ -307,16 +308,26 @@ cd ~/cat/server && cp .env.example .env && vim .env
 >
 > **长期记忆（可选）**：`docker-compose.yml` 已内置 `pgvector` 服务，api 容器默认连接 `postgres://cat:cat_local_dev@pgvector:5432/cat`；向量模型走阿里云百炼 `qwen3.7-text-embedding-flash`（复用 `server/.env` 里的 `DASHSCOPE_API_KEY`，默认 `https://dashscope.aliyuncs.com`，不需要再部署 Ollama/下载模型）。也可暂不配 `DATABASE_URL` 关闭长期记忆。
 
-### 方式一：无域名，IP + HTTP 直连（最快）
+### 方式一：无域名，IP + HTTP 直连（最快，已实际部署验证）
+
+**推荐：本地构建 + 传镜像（服务器不用等 Docker Hub / 不用 build）**
 
 ```bash
-cd ~/cat
-docker compose up -d --build        # 1GiB 机器已加 swap；也可本地 build 后 docker save/ssh docker load 再 up -d
+# 本地（E:/agent demo，Docker Desktop 已启动）
+docker build -t cat-server:latest ./server
+docker save cat-server:latest pgvector/pgvector:pg17 redis:7-alpine | gzip -1 > cat-images.tar.gz
+scp cat-images.tar.gz docker-compose.yml root@<服务器IP>:~/cat/   # docker-compose.yml 放到 ~/cat/
+
+# 服务器
+cd ~/cat && gunzip -c ~/cat-images.tar.gz | docker load
+docker compose up -d --no-build
+docker compose ps                   # cat-api-1 / cat-pgvector-1 / cat-redis-1 均 healthy
 curl http://127.0.0.1:8787/health   # 期望：deepseek:deepseek-chat / search:deepseek / map:amap-mcp / memory:pgvector+qwen3.7-text-embedding-flash / redis:on
-docker compose ps                   # api / pgvector / redis 均 healthy/running
 ```
 
-compose 已为小内存做了限制：pgvector `shared_buffers=64MB、work_mem=4MB`，redis `maxmemory 64mb`；`pgvector` + `redis` + `api` 三个容器空闲约 400–600MB，1GiB + swap 可跑；无需 Ollama、无需下载模型。
+也可以直接在服务器上 `cd ~/cat && docker compose up -d --build`（1GiB 机器先加 swap；compose 已给 api 固定 `image: cat-server:latest`，并 `depends_on` 等 pgvector/redis healthy 后再启动 api，避免刚启动时连不上库导致记忆关闭）。
+
+compose 已为小内存做了限制：pgvector `shared_buffers=64MB、work_mem=4MB`，redis `maxmemory 64mb`；`pgvector` + `redis` + `api` 三个容器空闲约 400–600MB，**2C1G + 2G swap 已实际部署跑通**；无需 Ollama、无需下载模型。
 
 阿里云防火墙放行 8787 后，手机端 `mobile/.env` 设置：
 
@@ -348,7 +359,9 @@ EXPO_PUBLIC_API_BASE=https://api.example.com
 ```bash
 docker compose ps                # 查看状态
 docker compose logs -f api       # 查看日志
-docker compose up -d --build     # 改代码后重新构建（或先 git pull）
+docker compose up -d --build     # 改代码后重新构建（或先 git pull；只改了镜像可用 --no-build）
+docker compose down              # 停止并删除容器（
+# -v 会连数据卷一起删，慎用）
 ```
 
 ### 上线前注意
@@ -357,7 +370,7 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - **`server/.env` 的 `KEY=VALUE` 不要带首尾空格或引号**：本地 Node 解析会 trim，但 Docker `--env-file` 按原样注入，带空格会导致容器里 DeepSeek 401 / 高德 Key 失效（本次部署检查已遇到并修正本地 `.env`）；
 - compose 的 `api.environment` 会覆盖 `server/.env` 里的 `DATA_DIR` / `DATABASE_URL` / `EMBEDDING_*` / `REDIS_URL`：容器内固定 `DATA_DIR=/data` 并连 compose 的 `pgvector`、`redis`；embedding 默认 `https://dashscope.aliyuncs.com`，`DASHSCOPE_API_KEY` 从 `server/.env` 注入（也可填业务空间专属域名）；
 - 当前是演示配置：无鉴权、限流仅按 `deviceId`（可被改 deviceId 绕过）、CORS 全开、挂起的待执行轮次存内存（重启会丢，后续可用 Redis）——公网长期使用前需要补上；
-- 向量走云端 API 后服务器不用再跑 Ollama/下载模型，2C2G 机器只跑 api + pgvector + redis 即可；可用阿里云百炼的免费额度（qwen3.7-text-embedding-flash 100 万 Token/90 天）；
+- 向量走云端 API 后服务器不用再跑 Ollama/下载模型，2C1G（+2G swap）机器只跑 api + pgvector + redis 即可（已实际部署）；可用阿里云百炼的免费额度（qwen3.7-text-embedding-flash 100 万 Token/90 天）；
 - 国内服务器直连 `https://api.deepseek.com` 与 `https://dashscope.aliyuncs.com`（embedding/ASR）即可，无需代理。
 
 ## 本次验证记录
@@ -411,18 +424,24 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 - **每日一句（已实际验证）**：MuMu 打开空会话（欢迎页）显示浅蓝底卡片「今天是12月29日，星期二，新的一天，愿你心里有光，眼里有景，忙有所值，闲有所趣，所求皆如愿，所行皆坦途。」，日期/星期按本机日期生成，4 个建议按钮与输入框都完整可见；
 - **参考来源折叠块（已实际验证）**：MuMu 里“黎曼猜想”回答末尾自动显示收起的「参考来源 · 5 条  展开 ▼」，点一下展开显示 5 条来源（含可点链接）且按钮变「收起 ▲」，再点收回（截图字节数恢复一致）；
 - **会话持久化（已实际验证）**：服务端发一条消息后 `server/data/sessions/<sessionId>.json` 生成（含 user/assistant 消息与 `at` 时间戳）；**重启后端**后同一 sessionId 追问“我最喜欢的城市是哪里？”仍能答出上一轮说过的“杭州”，文件累计 4 条消息；客户端在 MuMu 上发“今天有什么安排”后 **force-stop Expo Go 再重开**，对话（含工具卡片与回答）从本地恢复；客户端用的 sessionId 与服务端落盘文件一致；
-- **对话记录管理 + 左侧可收起栏（含搜索/选择模式/上下收起，已实际验证）**：对话页左上角为圆形 ☰ 按钮、右上角是浅蓝「＋ 新对话」按钮（唯一的「新对话」入口，抽屉内不再放）。点 ☰ 左侧滑出抽屉（默认收起，显示「对话记录⌄」和「🧠 长期记忆」两张卡片）：点「对话记录」卡片展开后顶部为「对话记录」+ ⌃（点击后整块对话记录收起，「对话记录」整体下移一行并变成与「长期记忆」同宽同款的灰色圆角卡片（顶部留白只保留双横线图标），下方显示「🧠 长期记忆」卡片；再点卡片展开）+ 右侧双横线（一长一短）收起图标；下方搜索框输入“zzz” → 列表显示“没有找到相关对话”、右下“找到 0 条对话”并出现清除按钮；点圆形选择按钮进入「选择对话」模式（标题变「选择对话」+ 圆形 ✕），每行显示勾选框，勾选第一条后底部按钮由禁用变红显示「删除（1）」，点 ✕ 退出；正常模式下每行显示标题/时间/消息数 + 「当前」或「切换」；底部「🧠 长期记忆」入口先收起侧栏再弹出记忆面板；点双横线图标/遮罩回聊天页；切换会话后自动收起；删除走系统确认框并同时调 `/api/sessions/delete` 清理服务端会话文件；旧版单会话 AsyncStorage 数据自动迁移为一条对话记录；
-- **服务器部署检查（已实际验证）**：`npm run build` 通过；`docker build ./server` 成功（277MB，node:22-alpine）；用真实 `server/.env` 启动容器后 `/health` 返回 `deepseek:deepseek-chat / search deepseek / map amap-mcp / memory pgvector+<embedding模型>`（现已切到云端 `qwen3.7-text-embedding-flash`），真实 `/api/chat` 正常回复，记忆抽取入库、`/api/memory` 与容器内 healthcheck（`wget`）均正常；`docker compose config -q` 通过。embedding 云端调用失败时，事实仍入库（无向量）并自动跳过语义召回，聊天不受影响。检查中发现并修复：`server/.env` 的 `DEEPSEEK_API_KEY`、`AMAP_MCP_KEY` 值带首尾空白，导致 Docker `--env-file` 注入后 DeepSeek 返回 401（本地 Node 解析会 trim 所以之前未暴露），已规范化本地 `.env`；
-- **未验证项**：① Docker Compose 整套一键启动（pgvector+redis+api）与阿里云实机部署、Caddy HTTPS（Redis 缓存/限流已用本机 Redis 实测，compose 里的 redis 服务仅校验了 `config`）（本机已单独验证镜像构建、容器运行、pgvector 互联与真实聊天；compose 仅校验了 `config`）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（DeepSeek Search API）与模型已有知识，航班实时票价不保证能查到，回答会如实说明，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面。
+- **对话记录管理 + 左侧可收起栏（默认收起 / 卡片标题 / 搜索 / 选择模式 / 上下收起，已实际验证）**：对话页左上角圆形 ☰、右上角浅蓝「＋ 新对话」。点 ☰ 滑出抽屉：顶部留白行只有右上角双横线图标，第二行是灰色圆角卡片「对话记录」（右侧 ⌃/⌄ 对齐右边缘；标题不带数量）；**默认收起**显示「对话记录 ⌄」和「🧠 长期记忆 ›」两张同宽同款卡片；点卡片展开后卡片样式不变（箭头变 ⌃），下方是搜索框 + 右侧圆形选择按钮 + 会话列表；点 ⌃ 或卡片收起；输入“zzz”显示“没有找到相关对话 / 找到 0 条对话”和清除按钮；选择模式标题变「选择对话」+ 圆形 ✕，每行勾选框，勾选后底部「删除（N）」变红；点「🧠 长期记忆」收起侧栏并打开记忆面板；点双横线图标/遮罩关闭；切换会话后自动收起；删除走确认框并调 `/api/sessions/delete` 清理服务端文件；旧版单会话数据自动迁移；
+- **服务器部署检查（已实际验证）**：`npm run build` 通过；`docker build ./server` 成功（279MB，node:22-alpine）；用真实 `server/.env` 启动容器后 `/health` 返回 `deepseek:deepseek-chat / search deepseek / map amap-mcp / memory pgvector+<embedding模型>`（现已切到云端 `qwen3.7-text-embedding-flash`），真实 `/api/chat` 正常回复，记忆抽取入库、`/api/memory` 与容器内 healthcheck（`wget`）均正常；`docker compose config -q` 通过。embedding 云端调用失败时，事实仍入库（无向量）并自动跳过语义召回，聊天不受影响。检查中发现并修复：`server/.env` 的 `DEEPSEEK_API_KEY`、`AMAP_MCP_KEY` 值带首尾空白，导致 Docker `--env-file` 注入后 DeepSeek 返回 401（本地 Node 解析会 trim 所以之前未暴露），已规范化本地 `.env`；
+- **阿里云部署（已实际验证，轻量应用服务器 2C1G + 2G swap）**：
+  - 因服务器拉 Docker Hub 慢/SSH 易断，采用本地构建 + 传镜像：本地 `docker build -t cat-server:latest ./server`，`docker save cat-server:latest pgvector/pgvector:pg17 redis:7-alpine | gzip > cat-images.tar.gz`（约 241MB）；scp 到服务器后 `gunzip -c cat-images.tar.gz | docker load`，`cd ~/cat && docker compose up -d --no-build`；
+  - `docker compose ps`：`cat-api-1`（cat-server:latest，0.0.0.0:8787→8787）、`cat-pgvector-1`（healthy）、`cat-redis-1`（healthy），api 借助 `depends_on` 等 pgvector/redis healthy 后再启动；
+  - 外网 `curl http://<公网IP>:8787/health` → `{"ok":true,"llm":"deepseek:deepseek-chat","mock":false,"search":"deepseek","map":"amap-mcp","memory":"pgvector+qwen3.7-text-embedding-flash","redis":"on"}`；启动瞬间 curl 可能遇到一次 `Connection reset`（api 还没监听完，几秒后正常）；
+  - 手机端：`mobile/.env` 写 `EXPO_PUBLIC_API_BASE=http://<公网IP>:8787`（用 Metro 不传环境变量重启后，抓取 Android bundle 确认内嵌该地址）；MuMu 里连接成功（顶部 `deepseek:deepseek-chat`），点「今天有什么安排」→ 云端 `/api/sessions` 出现新会话，回答流式返回并带“参考来源 · 5 条”；
+  - 服务器为全新库，长期记忆为空；集群由 `api + pgvector + redis` 三容器组成（无 Ollama），`server/.env` 填 `DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY` / `AMAP_MCP_KEY` 即可；
+- **未验证项**：① Caddy 域名 HTTPS（未绑定域名，IP+HTTP 已部署验证）；`docker compose up -d --build` 在服务器上的完整构建（本次用本地预构建镜像 + `--no-build` 规避拉镜像慢）；② iOS 真机/模拟器（缺 Mac，代码为 expo-calendar 通用写法，未实测）；③ Web 端不支持系统日历（日程页会显示提示）；④ Tavily / 博查 / Serper 三种带 Key 的搜索源只按官方接口格式实现，未用真实 Key 实测；⑤ 高德 URI 的 `t` 值已在 MuMu 高德上实测：0 驾车、1 公交、2 步行、3 骑行、4 火车（12306 车次页）、5 客车、6 网约车、7 货车、8 驾车变体、9 驾车避限行、10 飞机（单程/往返航班页）、11 摩托车、12 新能源、13 代驾、14 拼车；⑥ 长途的火车/航班文字信息依赖 `web_search`（DeepSeek Search API）与模型已有知识，航班实时票价不保证能查到，回答会如实说明，但 `t=4` / `t=10` 的高德查询链接可以直接打开对应页面；⑦ 云端部署后的长期记忆/语音只在本地跑过真实用例，云端库目前为空、待实际写入验证。
 
 ## 已知限制
 
 - 会话历史**持久化**：服务端每个会话落盘在 `DATA_DIR/sessions/<sessionId>.json`（Docker 里是 `cat-data` 卷的 `/data/sessions`），每条消息带 `at` 时间戳；长期记忆独立存放在 PostgreSQL 的 `memories` 表（不随会话文件删除，可在 App 记忆面板里删/清空）；发给模型的上下文仍是最近 40 条（`MAX_HISTORY`），落盘最多保留 500 条
-- 客户端（`ChatScreen`）把消息列表和 `sessionId` 存到本地 AsyncStorage（`cat.chat.items.v1` / `cat.chat.sessionId.v1`），重开 App 或热更新后自动恢复对话并接着用同一个 sessionId；本地失效或换设备时会开始新会话（旧服务端文件仍保留在磁盘上）
+- 客户端把多会话列表与当前会话存到本地 AsyncStorage（`cat.chat.conversations.v2` / `cat.chat.activeId.v2`，旧版单会话 `cat.chat.items.v1` / `cat.chat.sessionId.v1` 首次启动自动迁移）；`deviceId` 存在 `cat.deviceId.v1`；重开 App 或热更新后自动恢复对话并接着用同一个 sessionId
 - 挂起中的工具调用轮次（`pendingRuns`）仍只在内存里，10 分钟过期；服务重启会丢弃“等待手机执行工具”的那一轮（已完成的对话不受影响）
 - 对话记录管理为单设备本地存储（`cat.chat.conversations.v2`）：多会话列表/切换/勾选删除/新建对话已支持，删除会同时清理服务端 `data/sessions` 里的会话文件；暂未做跨设备同步、云端会话列表拉取（`GET /api/sessions` 已提供接口，客户端目前只用于删除）
 - 工具在手机端执行，因此 **Web 端无法使用日程功能**（会提示到 Android / iOS 上运行）
-- 没有工具确认门禁（写操作直接执行）、无鉴权/限流、CORS 全开
+- 没有工具确认门禁（写操作直接执行）、无鉴权、CORS 全开；有 Redis 限流/配额但仅按 `deviceId`（可被改 deviceId 绕过，Redis 不可用时 fail-open）
 - 联网搜索默认走 DeepSeek 官方 Search API，按成功请求计费（¥5 / 1,000 次，单次约 ¥0.005），账号级 QPS 100；`SEARCH_PROVIDER=off` 可关闭搜索；也可切换为 Tavily / 博查 / Serper
 - 高德地图 MCP 依赖 `AMAP_MCP_KEY`（Web 服务 Key）与高德开放平台的免费配额；地图 MCP 是远程服务，受限流/不可用影响时本轮会自动退回不带地图工具的对话
 - `get_current_location` 依赖 `expo-location`：Android 上需要 Google Play 服务，MuMu（无 GMS）取不到定位时会保底反问出发地；真机/有 GMS 的设备上用 GPS 位置，WGS-84 → GCJ-02 的转换在客户端完成
@@ -436,6 +455,6 @@ docker compose up -d --build     # 改代码后重新构建（或先 git pull）
 
 1. 写操作确认卡片 + 审计日志
 2. 工具调用 trace 持久化 + Debug 页面（token / 延迟 / 成本）
-3. 语音输入（系统 STT）与播报（系统 TTS）
+3. 语音播报（系统 TTS）/ 实时语音识别（qwen3-asr-flash-realtime）
 4. 主动提醒 / 每日简报（本地通知）
 5. 20–30 条评测脚本（路由、工具选择、时间解析）
