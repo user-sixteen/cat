@@ -465,7 +465,7 @@ docker compose down              # 停止并删除容器（数据卷保留；加
 - 第三方日历 App 是否显示 Cat 日历里的日程取决于其自身同步机制（例如 Fossify Calendar 使用自己的本地同步库，不实时读 CalendarProvider）
 - 长期记忆的边界：按 `deviceId` 隔离（App 重装/清空数据后视为新用户），无鉴权——知道 `deviceId` 即可读写对应记忆；只抽取稳定事实/偏好/事件/待办（每轮最多 5 条），未做全量会话摘要（`summary` 字段仍预留）；冲突更新依赖模型输出 `replaces` + 0.92 相似度合并；embedding 走云端（记忆文本会发给阿里云百炼），查询侧超时 8s，失败/超时会跳过语义召回（仍注入 profile，事实照常入库）；切换 `EMBEDDING_MODEL`/`EMBEDDING_DIM` 时启动会自动清空旧向量（`memory_meta` 检测模型变化）并按需迁移 `embedding` 列；向量列用 `halfvec`（HNSW 对 `vector` 最多 2000 维）
 - Redis 限流/配额：按 `deviceId` 计数（无鉴权，客户端换 `deviceId` 可绕过；无合法 `deviceId` 时按 IP）；Redis 不可用时 fail-open 放行；外部结果缓存为演示级——搜索缓存按「查询+条数」不区分搜索提供方，时效性强的数据最多滞后一个 TTL（搜索 10 分钟、天气 30 分钟、路线 5 分钟）；Embedding/记忆相关的 Redis 扩展（如待执行轮次持久化）尚未接入
-- 语音输入已打通并在 Android 真机验证（expo-audio 录音 m4a → 后端 `/api/asr/transcribe` → 阿里云 qwen3-asr-flash → 自动发送）；限制：松开后才识别（非实时上屏，长语音需整段等待）、Web 端不支持录音、MuMu 模拟器无真实麦克风时可能把环境音识别成语气词（真机识别正常）；分享入口、小组件等未实现
+- 语音输入已打通并在 Android 真机验证（expo-audio 录音 m4a → 后端 `/api/asr/transcribe` → 阿里云 qwen3-asr-flash → 自动发送）；限制：松开后才识别（非实时上屏，长语音需整段等待）；分享入口、小组件等未实现
 
 ## 后续可加（按优先级）
 
