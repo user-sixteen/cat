@@ -1,7 +1,7 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { EncodingType, readAsStringAsync } from 'expo-file-system/legacy';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -144,6 +144,9 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const [webSearchOn, setWebSearchOn] = useState(true);
   const [hydrated, setHydrated] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerSearch, setDrawerSearch] = useState('');
+  const [selectMode, setSelectMode] = useState(false);
+  const [recordsCollapsed, setRecordsCollapsed] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [memoryVisible, setMemoryVisible] = useState(false);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
@@ -171,6 +174,14 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
 
   const activeConversation = conversations.find((c) => c.id === activeId);
   const items = activeConversation?.items ?? [];
+  const filteredConversations = useMemo(() => {
+    const q = drawerSearch.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter((c) => {
+      if ((c.title || '').toLowerCase().includes(q)) return true;
+      return c.items.some((it) => it.text.toLowerCase().includes(q));
+    });
+  }, [conversations, drawerSearch]);
 
   // 启动时从本地恢复全部对话记录和当前会话
   useEffect(() => {
@@ -222,6 +233,10 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   }, []);
 
   const openDrawer = useCallback(() => {
+    setDrawerSearch('');
+    setSelectMode(false);
+    setRecordsCollapsed(false);
+    setSelectedIds(new Set());
     drawerAnim.setValue(0);
     setDrawerOpen(true);
     Animated.timing(drawerAnim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
@@ -239,6 +254,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
     setConversations((prev) => [conv, ...prev]);
     setActiveId(conv.id);
     closeDrawer();
+    setSelectMode(false);
     setSelectedIds(new Set());
     nearBottomRef.current = true;
   }, [closeDrawer]);
@@ -248,11 +264,24 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
       activeIdRef.current = id;
       setActiveId(id);
       closeDrawer();
+      setSelectMode(false);
       setSelectedIds(new Set());
       nearBottomRef.current = true;
     },
     [closeDrawer],
   );
+
+  const enterSelectMode = useCallback(() => {
+    setDrawerSearch('');
+    setSelectedIds(new Set());
+    setSelectMode(true);
+    setRecordsCollapsed(false);
+  }, []);
+
+  const exitSelectMode = useCallback(() => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+  }, []);
 
   const toggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -292,6 +321,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
           setConversations(remaining);
           setActiveId(nextActive);
           setSelectedIds(new Set());
+          setSelectMode(false);
           void deleteServerSessions(ids).catch(() => {
             // 服务端删除失败（离线等）不影响本地删除
           });
@@ -794,95 +824,200 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
             ]}
           >
             <View style={styles.drawerHeader}>
-              <Text style={styles.drawerTitle}>对话记录（{conversations.length}）</Text>
               <Pressable
-                onPress={closeDrawer}
-                hitSlop={8}
-                style={({ pressed }) => [styles.drawerCollapseBtn, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.drawerTitleRow, pressed && styles.pressed]}
+                onPress={() => {
+                  if (!selectMode) setRecordsCollapsed((v) => !v);
+                }}
+                disabled={selectMode}
+                accessibilityRole="button"
+                accessibilityLabel={recordsCollapsed ? '展开对话记录' : '收起对话记录'}
               >
-                <Ionicons name="chevron-back" size={15} color={colors.subtext} />
-                <Text style={styles.modalClose}>收起</Text>
-              </Pressable>
-            </View>
-            <Pressable
-              style={({ pressed }) => [styles.drawerNewBtn, pressed && styles.pressed]}
-              onPress={startNewConversation}
-            >
-              <Ionicons name="add" size={18} color={colors.primary} />
-              <Text style={styles.drawerNewBtnText}>新对话</Text>
-            </Pressable>
-            <View style={styles.drawerToolbar}>
-              <Pressable onPress={toggleSelectAll} hitSlop={8}>
-                <Text style={styles.modalAction}>
-                  {selectedIds.size === conversations.length ? '取消全选' : '全选'}
+                <Text style={styles.drawerTitle}>
+                  {selectMode ? '选择对话' : `对话记录（${conversations.length}）`}
                 </Text>
+                {!selectMode && (
+                  <Ionicons
+                    name={recordsCollapsed ? 'chevron-down' : 'chevron-up'}
+                    size={16}
+                    color={colors.subtext}
+                  />
+                )}
               </Pressable>
-              <Text style={styles.modalHint}>勾选后可删除</Text>
+              {selectMode ? (
+                <Pressable
+                  onPress={exitSelectMode}
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.drawerCloseIconBtn, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="退出选择"
+                >
+                  <Ionicons name="close" size={18} color={colors.text} />
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={closeDrawer}
+                  hitSlop={10}
+                  style={({ pressed }) => [styles.drawerCollapseIconBtn, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="收起侧栏"
+                >
+                  <View style={styles.collapseLineLong} />
+                  <View style={styles.collapseLineShort} />
+                </Pressable>
+              )}
             </View>
-            <FlatList
-              data={conversations}
-              keyExtractor={(c) => c.id}
-              style={styles.drawerList}
-              ListEmptyComponent={<Text style={styles.modalEmpty}>还没有对话记录</Text>}
-              renderItem={({ item }) => {
-                const checked = selectedIds.has(item.id);
-                const isActive = item.id === activeId;
-                return (
-                  <View style={styles.convRow}>
-                    <Pressable style={styles.convCheckHit} onPress={() => toggleSelect(item.id)} hitSlop={6}>
-                      <View style={[styles.checkbox, checked && styles.checkboxOn]}>
-                        {checked && <Text style={styles.checkboxTick}>✓</Text>}
-                      </View>
-                    </Pressable>
-                    <View style={styles.convBody}>
-                      <Text style={styles.convTitle} numberOfLines={1}>
-                        {item.title || '新对话'}
-                      </Text>
-                      <Text style={styles.convSub}>
-                        {formatConvTime(item.updatedAt)} · {item.items.length} 条消息
-                      </Text>
-                    </View>
-                    {isActive ? (
-                      <View style={styles.convCurrent}>
-                        <Text style={styles.convCurrentText}>当前</Text>
-                      </View>
-                    ) : (
+
+            {!recordsCollapsed && !selectMode && (
+              <View style={styles.drawerSearchBox}>
+                <Ionicons name="search" size={16} color={colors.faint} />
+                <TextInput
+                  style={styles.drawerSearchInput}
+                  value={drawerSearch}
+                  onChangeText={setDrawerSearch}
+                  placeholder="搜索对话内容…"
+                  placeholderTextColor={colors.faint}
+                  returnKeyType="search"
+                  autoCorrect={false}
+                />
+                {drawerSearch.length > 0 && (
+                  <Pressable onPress={() => setDrawerSearch('')} hitSlop={8}>
+                    <Ionicons name="close-circle" size={16} color={colors.faint} />
+                  </Pressable>
+                )}
+              </View>
+            )}
+
+            {!recordsCollapsed && !selectMode && (
+              <View style={styles.drawerActionsRow}>
+                <Pressable
+                  style={({ pressed }) => [styles.drawerNewBtn, pressed && styles.pressed]}
+                  onPress={startNewConversation}
+                >
+                  <Ionicons name="add" size={18} color={colors.primary} />
+                  <Text style={styles.drawerNewBtnText}>新对话</Text>
+                </Pressable>
+                <Pressable
+                  style={({ pressed }) => [styles.drawerSelectBtn, pressed && styles.pressed]}
+                  onPress={enterSelectMode}
+                  accessibilityRole="button"
+                  accessibilityLabel="选择对话"
+                >
+                  <Ionicons name="list-outline" size={20} color={colors.text} />
+                </Pressable>
+              </View>
+            )}
+
+            {!recordsCollapsed && (
+              <FlatList
+                data={filteredConversations}
+                keyExtractor={(c) => c.id}
+                style={styles.drawerList}
+                keyboardShouldPersistTaps="handled"
+                ListEmptyComponent={
+                  <Text style={styles.modalEmpty}>
+                    {drawerSearch.trim() ? '没有找到相关对话' : '还没有对话记录'}
+                  </Text>
+                }
+                renderItem={({ item }) => {
+                  const checked = selectedIds.has(item.id);
+                  const isActive = item.id === activeId;
+                  if (selectMode) {
+                    return (
                       <Pressable
-                        style={({ pressed }) => [styles.convSwitchBtn, pressed && styles.pressed]}
-                        onPress={() => openConversation(item.id)}
-                        hitSlop={6}
+                        style={({ pressed }) => [styles.convRow, pressed && styles.pressed]}
+                        onPress={() => toggleSelect(item.id)}
                       >
-                        <Text style={styles.convSwitchText}>切换</Text>
+                        <View style={[styles.checkbox, checked && styles.checkboxOn]}>
+                          {checked && <Text style={styles.checkboxTick}>✓</Text>}
+                        </View>
+                        <View style={styles.convBody}>
+                          <Text style={styles.convTitle} numberOfLines={1}>
+                            {item.title || '新对话'}
+                          </Text>
+                          <Text style={styles.convSub}>
+                            {formatConvTime(item.updatedAt)} · {item.items.length} 条消息
+                          </Text>
+                        </View>
                       </Pressable>
-                    )}
-                  </View>
-                );
-              }}
-            />
-            <View style={styles.modalFooter}>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.deleteSelectedBtn,
-                  selectedIds.size === 0 && styles.deleteSelectedDisabled,
-                  pressed && styles.pressed,
-                ]}
-                disabled={selectedIds.size === 0}
-                onPress={deleteSelected}
-              >
-                <Text style={styles.deleteSelectedText}>
-                  删除所选{selectedIds.size > 0 ? `（${selectedIds.size}）` : ''}
+                    );
+                  }
+                  return (
+                    <View style={styles.convRow}>
+                      <View style={styles.convBody}>
+                        <Text style={styles.convTitle} numberOfLines={1}>
+                          {item.title || '新对话'}
+                        </Text>
+                        <Text style={styles.convSub}>
+                          {formatConvTime(item.updatedAt)} · {item.items.length} 条消息
+                        </Text>
+                      </View>
+                      {isActive ? (
+                        <View style={styles.convCurrent}>
+                          <Text style={styles.convCurrentText}>当前</Text>
+                        </View>
+                      ) : (
+                        <Pressable
+                          style={({ pressed }) => [styles.convSwitchBtn, pressed && styles.pressed]}
+                          onPress={() => openConversation(item.id)}
+                          hitSlop={6}
+                        >
+                          <Text style={styles.convSwitchText}>切换</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  );
+                }}
+              />
+            )}
+
+            {!recordsCollapsed && !selectMode && (
+              <View style={styles.drawerListHintRow}>
+                <Text style={styles.modalHint}>
+                  {drawerSearch.trim() ? `找到 ${filteredConversations.length} 条对话` : `共 ${conversations.length} 条对话`}
                 </Text>
+              </View>
+            )}
+
+            {selectMode && (
+              <View style={styles.drawerSelectBar}>
+                <Pressable
+                  onPress={toggleSelectAll}
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.drawerSelectAllBtn, pressed && styles.pressed]}
+                >
+                  <Text style={styles.modalAction}>
+                    {selectedIds.size === conversations.length ? '取消全选' : '全选'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.drawerDeleteBtn,
+                    selectedIds.size === 0 && styles.deleteSelectedDisabled,
+                    pressed && styles.pressed,
+                  ]}
+                  disabled={selectedIds.size === 0}
+                  onPress={deleteSelected}
+                >
+                  <Ionicons name="trash-outline" size={16} color="#FFFFFF" />
+                  <Text style={styles.deleteSelectedText}>
+                    删除{selectedIds.size > 0 ? `（${selectedIds.size}）` : ''}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+
+            {!selectMode && (
+              <Pressable
+                style={({ pressed }) => [styles.drawerMemoryRow, pressed && styles.pressed]}
+                onPress={openMemoryFromDrawer}
+                accessibilityRole="button"
+                accessibilityLabel="长期记忆"
+              >
+                <Text style={styles.drawerMemoryText}>🧠 长期记忆</Text>
+                <Ionicons name="chevron-forward" size={18} color={colors.faint} />
               </Pressable>
-            </View>
-            <Pressable
-              style={({ pressed }) => [styles.drawerMemoryRow, pressed && styles.pressed]}
-              onPress={openMemoryFromDrawer}
-              accessibilityRole="button"
-              accessibilityLabel="长期记忆"
-            >
-              <Text style={styles.drawerMemoryText}>🧠 长期记忆</Text>
-              <Ionicons name="chevron-forward" size={18} color={colors.faint} />
-            </Pressable>
+            )}
           </Animated.View>
         </View>
       </Modal>
@@ -1335,18 +1470,85 @@ const styles = StyleSheet.create({
   },
   drawerTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
   drawerCollapseBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 4, paddingHorizontal: 4 },
+  drawerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  drawerCollapseIconBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  collapseLineLong: { width: 20, height: 2.5, borderRadius: 2, backgroundColor: colors.subtext },
+  collapseLineShort: { width: 11, height: 2.5, borderRadius: 2, backgroundColor: colors.subtext },
+  drawerCloseIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.bg,
+  },
+  drawerSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 14,
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    height: 38,
+    borderRadius: 999,
+    backgroundColor: colors.bg,
+  },
+  drawerSearchInput: { flex: 1, fontSize: 14, color: colors.text, paddingVertical: 0 },
+  drawerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
   drawerNewBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    marginHorizontal: 14,
-    marginBottom: 10,
     paddingVertical: 10,
     borderRadius: 12,
     backgroundColor: colors.primarySoft,
   },
   drawerNewBtnText: { fontSize: 14, fontWeight: '700', color: colors.primary },
+  drawerSelectBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.card,
+    borderWidth: 1.5,
+    borderColor: '#D1D5DB',
+  },
+  drawerListHintRow: { paddingHorizontal: 16, paddingVertical: 6, alignItems: 'flex-end' },
+  drawerSelectBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  drawerSelectAllBtn: { paddingVertical: 10, paddingHorizontal: 4 },
+  drawerDeleteBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: colors.danger,
+  },
   drawerToolbar: {
     flexDirection: 'row',
     alignItems: 'center',
