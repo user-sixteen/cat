@@ -429,7 +429,7 @@ docker compose down              # 停止并删除容器（数据卷保留；加
   - fail-open：把 `REDIS_URL` 指向不可达端口启动临时实例 → `/health` 为 `"redis":"off"`，连续两次请求（限流设为 1/min）都正常回复、不触发 429；
   - 测试用的缓存/计数键与测试会话、测试记忆均已清理；
 - **语音输入（按住说话 → 识别 → 发送，已实际验证，MuMu + Android 真机）**：
-  - MuMu 里点声音图标切到语音模式，首次按住弹出系统麦克风权限（Expo Go 录音）→ 允许后按住约 1.6s 松开：后端日志 `[asr] 识别成功（2 字，language=zh）`（MuMu 无真实麦克风，录到环境音识别为“嗯。”），App 自动把识别文本作为用户消息发出（气泡“嗯。”）→ 助手正常流式回复并带参考来源；键盘图标切回文字模式正常。
+  - MuMu 里点声音图标切到语音模式，首次按住弹出系统麦克风权限（Expo Go 录音）→ 允许后按住约 1.6s 松开：后端日志 `[asr] 识别成功（2 字，language=zh）`，App 自动把识别文本作为用户消息发出，助手正常流式回复→ 助手正常流式回复并带参考来源；键盘图标切回文字模式正常。
   - **Android 真机（Expo Go，连接云端 `http://<公网IP>:8787`）实测跑通语音**：按住说话 → 麦克风权限允许 → 录音（expo-audio，m4a/AAC）→ 松开后经后端 `/api/asr/transcribe` 调 `qwen3-asr-flash` 识别 → 文本正常返回并自动作为消息发送，真机麦克风识别效果正常；
   - 修复：权限弹窗期间松手导致 `prepareToRecordAsync` 报 `AudioRecorder has already been prepared`，已在松手/失败路径 reset recorder 并对 `already been prepared` 自动 stop 重试；m4a/AAC 音频经后端 `qwen3-asr-flash` 识别正常
 - **语音识别 ASR（已实际验证）**：`server/.env` 填入 `DASHSCOPE_API_KEY`（`ASR_MODEL=qwen3-asr-flash`）后，用 Windows SAPI 生成中文测试音频（“今天深圳天气怎么样”，131KB wav）：
