@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { deleteMemories, deleteServerSessions, fetchMemories, resumeChat, streamChat, type ClientToolResult, type MemoryItem, type ServerEvent, type ToolCallInfo } from '../api';
+import { recognizeSpeech } from '../asr';
 import { executeDeviceTool } from '../calendar';
 import { getDeviceId } from '../device';
 import {
@@ -145,8 +146,14 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const [memoryError, setMemoryError] = useState('');
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [memoryReady, setMemoryReady] = useState(true);
+  const [inputMode, setInputMode] = useState<'text' | 'voice'>('text');
+  const [holding, setHolding] = useState(false);
+  const [voiceHint, setVoiceHint] = useState('');
   const activeIdRef = useRef('');
   const deviceIdRef = useRef('');
+  const holdingRef = useRef(false);
+  const holdStartRef = useRef(0);
+  const voiceHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listRef = useRef<FlatList<ChatItem>>(null);
   /** 用户当前是否在列表底部附近：只有接近底部时才自动滚到底，避免阅读/展开工具卡片时被拽走 */
   const nearBottomRef = useRef(true);
@@ -450,6 +457,68 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
     [input, sending, webSearchOn, updateConversation, scrollToEnd, onScheduleChanged],
   );
 
+  const showVoiceHint = useCallback((text: string, autoClearMs = 0) => {
+    if (voiceHintTimer.current) {
+      clearTimeout(voiceHintTimer.current);
+      voiceHintTimer.current = null;
+    }
+    setVoiceHint(text);
+    if (autoClearMs > 0) {
+      voiceHintTimer.current = setTimeout(() => {
+        setVoiceHint('');
+        voiceHintTimer.current = null;
+      }, autoClearMs);
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (voiceHintTimer.current) clearTimeout(voiceHintTimer.current);
+    },
+    [],
+  );
+
+  const switchInputMode = useCallback((mode: 'text' | 'voice') => {
+    holdingRef.current = false;
+    setHolding(false);
+    setVoiceHint('');
+    setInputMode(mode);
+  }, []);
+
+  const startHold = useCallback(() => {
+    if (sending) return;
+    holdingRef.current = true;
+    holdStartRef.current = Date.now();
+    setHolding(true);
+    showVoiceHint('');
+  }, [sending, showVoiceHint]);
+
+  const finishHold = useCallback(async () => {
+    if (!holdingRef.current) return;
+    holdingRef.current = false;
+    setHolding(false);
+    const ms = Date.now() - holdStartRef.current;
+    if (sending) return;
+    if (ms < 400) {
+      showVoiceHint('按住说话，松开结束', 2000);
+      return;
+    }
+    showVoiceHint('识别中…');
+    // 预留：真实接入后在这里把录音交给阿里云 ASR（经后端 /api/asr/transcribe 代理，Key 只放服务端）
+    const result = await recognizeSpeech({ durationMs: ms });
+    if (result.ok) {
+      const text = result.text.trim();
+      if (!text) {
+        showVoiceHint('没听清，请再说一次', 2500);
+        return;
+      }
+      setVoiceHint('');
+      void send(text);
+    } else {
+      showVoiceHint(result.message, 5000);
+    }
+  }, [sending, showVoiceHint, send]);
+
   return (
     <KeyboardAvoidingView
       style={styles.flex}
@@ -515,35 +584,74 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
             <Text style={styles.searchToggleText}>🧠 长期记忆</Text>
           </Pressable>
         </View>
-        <View style={styles.inputRow}>
-          <TextInput
-            style={styles.input}
-            value={input}
-            onChangeText={setInput}
-            placeholder="例如：明天下午三点和张总开会"
-            placeholderTextColor={colors.faint}
-            multiline
-            maxLength={500}
-            editable={!sending}
-            returnKeyType="send"
-            onSubmitEditing={() => void send()}
-          />
-          <Pressable
-            style={({ pressed }) => [
-              styles.sendBtn,
-              (sending || !input.trim()) && styles.sendBtnDisabled,
-              pressed && styles.pressed,
-            ]}
-            onPress={() => void send()}
-            disabled={sending || !input.trim()}
-          >
-            {sending ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <Text style={styles.sendText}>发送</Text>
-            )}
-          </Pressable>
-        </View>
+        {inputMode === 'text' ? (
+          <View style={styles.inputRow}>
+            <TextInput
+              style={styles.input}
+              value={input}
+              onChangeText={setInput}
+              placeholder="例如：明天下午三点开会"
+              placeholderTextColor={colors.faint}
+              multiline
+              maxLength={500}
+              editable={!sending}
+              returnKeyType="send"
+              onSubmitEditing={() => void send()}
+            />
+            <Pressable
+              style={({ pressed }) => [
+                styles.sendBtn,
+                (sending || !input.trim()) && styles.sendBtnDisabled,
+                pressed && styles.pressed,
+              ]}
+              onPress={() => void send()}
+              disabled={sending || !input.trim()}
+            >
+              {sending ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.sendText}>发送</Text>
+              )}
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [styles.modeBtn, pressed && styles.pressed]}
+              onPress={() => switchInputMode('voice')}
+              accessibilityRole="button"
+              accessibilityLabel="切换到语音输入"
+            >
+              <Text style={styles.modeBtnText}>🎤</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.inputRow}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.holdBtn,
+                holding && styles.holdBtnActive,
+                sending && styles.holdBtnDisabled,
+                pressed && !holding && styles.pressed,
+              ]}
+              onPressIn={startHold}
+              onPressOut={() => void finishHold()}
+              disabled={sending}
+              accessibilityRole="button"
+              accessibilityLabel="按住说话"
+            >
+              <Text style={[styles.holdBtnText, holding && styles.holdBtnTextActive]}>
+                {holding ? '松开 结束' : '按住 说话'}
+              </Text>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [styles.modeBtn, pressed && styles.pressed]}
+              onPress={() => switchInputMode('text')}
+              accessibilityRole="button"
+              accessibilityLabel="切换到文字输入"
+            >
+              <Text style={styles.modeBtnText}>⌨️</Text>
+            </Pressable>
+          </View>
+        )}
+        {voiceHint ? <Text style={styles.voiceHint}>{voiceHint}</Text> : null}
       </View>
 
       <Modal
@@ -1166,4 +1274,30 @@ const styles = StyleSheet.create({
   },
   sendBtnDisabled: { backgroundColor: '#A9BEEB' },
   sendText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+  modeBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.bg,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  modeBtnText: { fontSize: 18 },
+  holdBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.bg,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  holdBtnActive: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+  holdBtnDisabled: { opacity: 0.5 },
+  holdBtnText: { fontSize: 15, fontWeight: '600', color: colors.text },
+  holdBtnTextActive: { color: colors.primary },
+  voiceHint: { fontSize: 12, color: colors.subtext, textAlign: 'center' },
 });
