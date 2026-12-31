@@ -868,18 +868,6 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
               )}
             </View>
 
-            {!selectMode && (
-              <Pressable
-                style={({ pressed }) => [styles.drawerMemoryRow, pressed && styles.pressed]}
-                onPress={openMemoryFromDrawer}
-                accessibilityRole="button"
-                accessibilityLabel="长期记忆"
-              >
-                <Text style={styles.drawerMemoryText}>🧠 长期记忆</Text>
-                <Ionicons name="chevron-forward" size={18} color={colors.faint} />
-              </Pressable>
-            )}
-
             {!recordsCollapsed && !selectMode && (
               <View style={styles.drawerSearchBox}>
                 <Ionicons name="search" size={16} color={colors.faint} />
@@ -1019,6 +1007,17 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
               </View>
             )}
 
+            {!selectMode && (
+              <Pressable
+                style={({ pressed }) => [styles.drawerMemoryRow, pressed && styles.pressed]}
+                onPress={openMemoryFromDrawer}
+                accessibilityRole="button"
+                accessibilityLabel="长期记忆"
+              >
+                <Text style={styles.drawerMemoryText}>🧠 长期记忆</Text>
+                <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+              </Pressable>
+            )}
           </Animated.View>
         </View>
       </Modal>
@@ -1467,7 +1466,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    marginBottom: 2,
+    marginBottom: 10,
   },
   drawerTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
   drawerCollapseBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 4, paddingHorizontal: 4 },
@@ -1564,10 +1563,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    marginHorizontal: 14,
+    marginTop: 10,
+    paddingHorizontal: 14,
     paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: colors.bg,
   },
-  drawerMemoryText: { fontSize: 17, fontWeight: '700', color: colors.text },
+  drawerMemoryText: { fontSize: 14, fontWeight: '600', color: colors.text },
 
   modalMask: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
   modalSheet: {
