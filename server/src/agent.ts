@@ -3,14 +3,14 @@ import { provider } from './llm/index.js';
 import { executeServerTool, getAllToolDefs } from './server-tools.js';
 import { appendMessages, recentMessages } from './session-store.js';
 import { buildMemoryPrompt, scheduleMemoryIngest } from './memory.js';
+import { deleteRun, loadRun, saveRun, sweepRuns } from './run-store.js';
 import { DEVICE_TOOL_NAMES } from './tools.js';
 import { formatNowForPrompt } from './time.js';
 import type { AgentEvent, ChatMessage, ClientToolResult, ToolCall, Usage } from './types.js';
 
 const MAX_STEPS = 10;
-/** 发给模型的最近消息窗口（完整历史落盘在 data/sessions/<id>.json） */
+/** 发给模型的最近消息窗口（完整历史存在 PostgreSQL 的 session_messages，未配 DATABASE_URL 时为 data/sessions/*.json） */
 const MAX_HISTORY = 40;
-const RUN_TTL_MS = 10 * 60 * 1000;
 
 interface PendingRun {
   id: string;
@@ -27,16 +27,6 @@ interface PendingRun {
   usage?: Usage;
   pendingCalls: ToolCall[];
   touchedAt: number;
-}
-
-/** 已向手机端发出 tool_pending、等待执行结果回传的轮次 */
-const pendingRuns = new Map<string, PendingRun>();
-
-function sweepRuns() {
-  const now = Date.now();
-  for (const [id, run] of pendingRuns) {
-    if (now - run.touchedAt > RUN_TTL_MS) pendingRuns.delete(id);
-  }
 }
 
 function buildSystemPrompt(webSearchEnabled = true, memorySection = ''): string {
@@ -73,7 +63,7 @@ function parseArgs(raw: string): Record<string, unknown> {
 /**
  * 推进一轮 Agent 循环：
  * - 服务端工具（web_search）当场执行并把结果回填，然后继续循环
- * - 手机端工具（日历类）→ 记到 pendingRuns 并发出 tool_pending，挂起等待客户端执行
+ * - 手机端工具（日历类）→ 存到 run-store（Redis + 内存）并发出 tool_pending，挂起等待客户端执行
  * - 模型给出最终回答 → 保存会话历史并发出 done
  */
 async function drive(
@@ -148,14 +138,14 @@ async function drive(
       }
       run.pendingCalls = deviceCalls;
       run.touchedAt = Date.now();
-      pendingRuns.set(run.id, run);
+      await saveRun(run.id, run);
       await emit({ type: 'tool_pending', runId: run.id, calls });
       return;
     }
 
     run.messages.push({ role: 'assistant', content: assistantText });
-    appendMessages(run.sessionId, run.messages.slice(run.historyStartIndex));
-    pendingRuns.delete(run.id);
+    await appendMessages(run.sessionId, run.messages.slice(run.historyStartIndex));
+    await deleteRun(run.id);
     await emit({ type: 'done', latencyMs: Date.now() - run.startedAt, steps: run.steps, usage: run.usage });
     // 本轮结束后异步抽取长期记忆（不阻塞回复，失败静默）
     const lastUser = [...run.messages]
@@ -170,8 +160,8 @@ async function drive(
     return;
   }
 
-  appendMessages(run.sessionId, run.messages.slice(run.historyStartIndex));
-  pendingRuns.delete(run.id);
+  await appendMessages(run.sessionId, run.messages.slice(run.historyStartIndex));
+  await deleteRun(run.id);
   await emit({ type: 'delta', text: '（本轮工具调用次数已达上限，先停在这里。）' });
   await emit({ type: 'done', latencyMs: Date.now() - run.startedAt, steps: run.steps, usage: run.usage });
 }
@@ -190,8 +180,8 @@ export interface StartRunOptions {
 /** 第一段：收到用户消息，开始一轮（可能挂起等待手机端执行工具） */
 export async function startRun({ sessionId, message, userId = 'default', webSearch = true, emit, signal }: StartRunOptions): Promise<void> {
   sweepRuns();
-  // 最近 MAX_HISTORY 条作为模型上下文；完整历史已落盘在 data/sessions/<id>.json
-  const history = recentMessages(sessionId, MAX_HISTORY);
+  // 最近 MAX_HISTORY 条作为模型上下文；完整历史在数据库（或回退文件）里
+  const history = await recentMessages(sessionId, MAX_HISTORY);
   // 长期记忆注入（结构化 profile + Qwen3-Embedding 语义召回）；未启用/失败时为空串
   const memorySection = await buildMemoryPrompt(userId, message);
   const run: PendingRun = {
@@ -214,7 +204,7 @@ export async function startRun({ sessionId, message, userId = 'default', webSear
   try {
     await drive(run, emit, signal);
   } catch (err) {
-    pendingRuns.delete(run.id);
+    await deleteRun(run.id);
     throw err;
   }
 }
@@ -229,7 +219,7 @@ export interface ResumeRunOptions {
 /** 第二段：手机端执行完工具，把结果回填并继续循环（可能再次挂起或完成） */
 export async function resumeRun({ runId, results, emit, signal }: ResumeRunOptions): Promise<void> {
   sweepRuns();
-  const run = pendingRuns.get(runId);
+  const run = await loadRun<PendingRun>(runId);
   if (!run) throw new Error('会话已过期或不存在，请重新发送消息');
 
   const byId = new Map(results.map((r) => [r.id, r]));
@@ -249,7 +239,7 @@ export async function resumeRun({ runId, results, emit, signal }: ResumeRunOptio
   try {
     await drive(run, emit, signal);
   } catch (err) {
-    pendingRuns.delete(run.id);
+    await deleteRun(run.id);
     throw err;
   }
 }

@@ -3,7 +3,7 @@
 手机端个人助理：客户端 **Expo（React Native + TypeScript）**，后端 **Hono + Node（TypeScript）**，对话模型 **DeepSeek（OpenAI 兼容接口）**，**手写 Agent 循环**，可用 **EAS/本地打独立 APK**（不依赖 Expo Go）。
 
 - **工具分两类执行**：日历工具（`create_reminder`、`create_calendar_event`、`list_today_schedule`）在手机端由 `expo-calendar` 读写**系统日历**（Android CalendarProvider / iOS EventKit）；`get_current_location` 在手机端用 `expo-location` 取 GPS；`web_search` 与高德地图 MCP 工具在服务端执行
-- **可挂起的两段式 Agent 循环**：服务端发现手机端工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 回传结果，服务端继续流式回答（单轮步数上限 8 步）
+- **可挂起的两段式 Agent 循环**：服务端发现手机端工具调用后发 `tool_pending` 并挂起，App 执行完工具再调 `/api/chat/resume` 回传结果，服务端继续流式回答（单轮步数上限 10 步）；挂起轮次存 Redis（`cat:run:v1:<runId>`，10 分钟 TTL，未配 Redis 时回退内存），服务重启/重新部署后可继续 `/api/chat/resume`
 - **长期记忆**：PostgreSQL + **pgvector**（`halfvec(1024)` + HNSW）+ 阿里云百炼 **qwen3.7-text-embedding-flash** 云端向量，异步抽取/按设备隔离/可在 App 内查看删除
 - **联网搜索**：默认 DeepSeek 官方 Search API（复用 `DEEPSEEK_API_KEY`），可切 Tavily / 博查 / Serper；输入框上方有「联网搜索」开关，开启时本轮强制搜索
 - **高德地图 MCP**：地址解析、地点/周边搜索、驾车/公交/步行/骑行路线、天气 8 个工具 + `amapuri://` 导航链接（按距离推荐出行方式，长途自动附火车/飞机链接）
@@ -48,7 +48,7 @@
 - 收起时显示「对话记录 ⌄」+「🧠 长期记忆 ›」两张同款卡片
 - 点「对话记录」展开（卡片样式不变、箭头变 ⌃），下方依次是搜索框 + 右侧圆形「选择」按钮、会话列表；再点收起
 - 搜索框“搜索对话内容…”按标题和消息正文过滤（带清除按钮，底部显示“找到 N 条 / 共 N 条对话”，无结果显示“没有找到相关对话”）
-- 「选择」进入选择模式：标题变「选择对话」+ 右侧圆形 ✕，每行勾选框，底部「全选 / 🗑 删除（N）」，删除前系统确认，同时清理服务端会话文件
+- 「选择」进入选择模式：标题变「选择对话」+ 右侧圆形 ✕，每行勾选框，底部「全选 / 🗑 删除（N）」，删除前系统确认，同时清理服务端会话（PostgreSQL 或回退文件）
 - 点「🧠 长期记忆」先收起侧栏再弹出记忆面板；点遮罩/双横线/切换会话/新建对话后自动收起
 
 ### 长期记忆（PostgreSQL + pgvector + 云端向量）
@@ -115,13 +115,14 @@
 │   │   ├── agent.ts         # 可挂起的 Agent 循环（startRun / resumeRun），注入长期记忆、结束后异步抽取
 │   │   ├── tools.ts         # 工具 Schema + 手机端工具名单
 │   │   ├── server-tools.ts  # 服务端工具（web_search + 高德 MCP 适配）+ Redis 缓存 + 搜索配额
-│   │   ├── session-store.ts # 会话历史落盘 data/sessions/<sessionId>.json
+│   │   ├── session-store.ts # 会话历史：PostgreSQL（sessions / session_messages）；未配 DATABASE_URL 时回退 data/sessions/*.json，启动时自动导入旧 JSON
 │   │   ├── memory.ts        # 长期记忆：异步抽取 / 冲突覆盖 / 注入构造
 │   │   ├── memory-store.ts  # PostgreSQL + pgvector：memories 表（halfvec(1024)+HNSW）、memory_meta
 │   │   ├── embeddings.ts    # 云端向量：阿里云百炼 qwen3.7-text-embedding-flash
 │   │   ├── redis.ts / cache.ts / limiter.ts   # Redis 连接、结果缓存、限流与配额
 │   │   ├── mcp.ts           # 高德地图 MCP 客户端（@modelcontextprotocol/sdk）
 │   │   ├── search.ts        # 搜索提供方：deepseek（默认）/ tavily / bocha / serper / off
+│   │   ├── run-store.ts     # 挂起轮次存储：Redis（cat:run:v1:<runId>，TTL 10 分钟）+ 内存副本/回退
 │   │   ├── time.ts          # 北京时间处理
 │   │   ├── types.ts
 │   │   └── llm/
@@ -229,11 +230,11 @@ adb install -r app-release.apk
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/health` | `{ ok, llm, mock, search, map, memory, redis, time }`；`memory` 为 `pgvector+<embedding模型>` 或 `off`，`redis` 为 `on`/`off` |
+| GET | `/health` | `{ ok, llm, mock, search, map, memory, redis, sessions, pendingRuns, time }`；`memory` 为 `pgvector+<embedding模型>` 或 `off`，`redis` 为 `on`/`off`，`sessions` 为 `postgres`/`file`，`pendingRuns` 为 `redis`/`memory` |
 | POST | `/api/chat` | body `{ sessionId?, message, webSearch?, deviceId? }`；返回 SSE 流；需要设备执行工具时以 `tool_pending` 结束本段；超限返回 HTTP 429 `{ error }`（分钟限流带 `Retry-After`） |
 | POST | `/api/chat/resume` | body `{ runId, results: [{ id, ok, summary, message?, data? }] }`，回填手机端工具结果并继续同一轮 SSE |
-| GET | `/api/sessions` | 列出服务端落盘的会话摘要（sessionId、标题、消息数、更新时间） |
-| POST | `/api/sessions/delete` | body `{ ids: string[] }`，批量删除服务端会话文件 |
+| GET | `/api/sessions` | 列出服务端存储的会话摘要（sessionId、标题、消息数、更新时间；PostgreSQL 模式不裁剪消息数） |
+| POST | `/api/sessions/delete` | body `{ ids: string[] }`，批量删除服务端会话（PostgreSQL 删 sessions + session_messages） |
 | GET | `/api/memory?userId=<deviceId>` | 列出该设备的长期记忆 `{ enabled, ready, userId, memories: [...] }` |
 | POST | `/api/memory/delete` | body `{ userId, ids? }`：传 `ids` 删指定记忆，不传清空该设备全部记忆 |
 | POST | `/api/asr/transcribe` | 语音识别：multipart（`audio` 文件）或 JSON `{ audio: base64/dataURL, format?, language? }`；返回 `{ ok, text, language, model }`；未配 Key 503 / 音频过大 413 / 上游失败 502 |
@@ -292,8 +293,8 @@ curl -N -X POST http://localhost:8787/api/chat \
 | 对话 | `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、`LLM_MODE` | 无 Key 或 `LLM_MODE=mock` 进 mock；模型默认 `deepseek-chat` |
 | 搜索 | `SEARCH_PROVIDER`（auto/deepseek/tavily/bocha/serper/off）+ 对应 `TAVILY_API_KEY` / `BOCHA_API_KEY` / `SERPER_API_KEY` | auto：有 `DEEPSEEK_API_KEY` 优先用 DeepSeek 官方 Search API，其次按配置的 Key 用 tavily→bocha→serper，都没有则 off |
 | 地图 | `AMAP_MCP_KEY`、`MAP_MCP_URL?` | 高德开放平台「Web服务」Key；留空不启用地图工具 |
-| 长期记忆 | `DATABASE_URL`、`DASHSCOPE_API_KEY`、`EMBEDDING_BASE_URL`、`EMBEDDING_MODEL`、`EMBEDDING_DIM`、`MEMORY_MIN_SIMILARITY`、`MEMORY_TOP_K`、`MEMORY_PROFILE_LIMIT` | `DATABASE_URL` 留空关闭；embedding 默认 `qwen3.7-text-embedding-flash` / 1024 维 / `https://dashscope.aliyuncs.com`；`MEMORY_MIN_SIMILARITY=0.52`（实测校准）；切换模型/维度时启动会自动清旧向量 |
-| Redis | `REDIS_URL`、`RATE_LIMIT_PER_MINUTE`、`RATE_LIMIT_PER_DAY`、`SEARCH_DAILY_QUOTA`、`CACHE_SEARCH_TTL_SEC` | 留空关闭（fail-open）；默认 20/min、300/day、500/day、600s |
+| 长期记忆 | `DATABASE_URL`、`DASHSCOPE_API_KEY`、`EMBEDDING_BASE_URL`、`EMBEDDING_MODEL`、`EMBEDDING_DIM`、`MEMORY_MIN_SIMILARITY`、`MEMORY_TOP_K`、`MEMORY_PROFILE_LIMIT` | `DATABASE_URL` 同时用于会话历史（`sessions` / `session_messages`）和长期记忆（`memories`）；留空则两处都关闭（会话回退本地 JSON）；embedding 默认 `qwen3.7-text-embedding-flash` / 1024 维 / `https://dashscope.aliyuncs.com`；`MEMORY_MIN_SIMILARITY=0.52`（实测校准）；切换模型/维度时启动会自动清旧向量 |
+| Redis | `REDIS_URL`、`RATE_LIMIT_PER_MINUTE`、`RATE_LIMIT_PER_DAY`、`SEARCH_DAILY_QUOTA`、`CACHE_SEARCH_TTL_SEC` | 同时用于挂起轮次持久化（`cat:run:v1:*`）与缓存/限流；留空时挂起轮次回退内存、缓存与限流跳过（fail-open）；默认 20/min、300/day、500/day、600s |
 | 语音 | `DASHSCOPE_API_KEY`（与 embedding 共用）、`ASR_MODEL`、`DASHSCOPE_BASE_URL?` | ASR 默认 `qwen3-asr-flash`，走百炼多模态生成接口（HTTP 非实时，45s 超时，音频上限 10MB） |
 
 客户端 `mobile/.env`：`EXPO_PUBLIC_API_BASE`（不填时默认：iOS 模拟器/Web `http://localhost:8787`，Android 模拟器 `http://10.0.2.2:8787`）。
@@ -344,7 +345,7 @@ scp cat-images.tar.gz docker-compose.yml <用户>@<服务器IP>:~/cat/
 cd ~/cat && gunzip -c ~/cat-images.tar.gz | docker load
 docker compose up -d --no-build
 docker compose ps                   # cat-api-1 / cat-pgvector-1 / cat-redis-1 均 healthy
-curl http://127.0.0.1:8787/health   # 期望 deepseek:deepseek-chat / search:deepseek / map:amap-mcp / memory:pgvector+qwen3.7-text-embedding-flash / redis:on
+curl http://127.0.0.1:8787/health   # 期望 deepseek:deepseek-chat / search:deepseek / map:amap-mcp / memory:pgvector+qwen3.7-text-embedding-flash / redis:on / sessions:postgres / pendingRuns:redis
 ```
 
 也可以直接在服务器 `cd ~/cat && docker compose up -d --build`（1GiB 机器先加 swap）。compose 已为小内存限制：pgvector `shared_buffers=64MB、work_mem=4MB`，redis `maxmemory 64mb`；三容器空闲约 400–600MB，**2C1G + 2G swap 已实际跑通**。
@@ -385,7 +386,7 @@ docker compose down              # 停止并删除容器（数据卷保留；-v 
 ### 上线前注意
 - `server/.env` 绝不提交进 git；DeepSeek 控制台设额度上限、阿里云费用中心设预算告警
 - compose 的 `api.environment` 会覆盖 `DATA_DIR` / `DATABASE_URL` / `EMBEDDING_*` / `REDIS_URL`；`DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY` / `AMAP_MCP_KEY` 从 `server/.env` 注入
-- 当前为演示配置：无鉴权、限流仅按 `deviceId`（可被改 deviceId 绕过）、CORS 全开、挂起轮次存内存（重启会丢）——公网长期使用前需补齐
+- 当前为演示配置：无鉴权、限流仅按 `deviceId`（可被改 deviceId 绕过）、CORS 全开——公网长期使用前需补齐；挂起轮次已持久化到 Redis（容器重启不丢）
 - 国内服务器可直连 `https://api.deepseek.com`、`https://dashscope.aliyuncs.com`，无需代理
 
 ## 十、验证记录（摘要）
@@ -398,16 +399,17 @@ docker compose down              # 停止并删除容器（数据卷保留；-v 
 - **长期记忆**：云端 `qwen3.7-text-embedding-flash`（1024 维）抽取/跨会话语义召回/阈值校准（0.52）/`replaces` 冲突覆盖/`/api/memory` 查看删除清空、App 记忆面板删除与清空均已验证；切换模型自动清旧向量逻辑已实现
 - **Redis**：结果缓存命中、分钟/每日限流 429、搜索配额耗尽退化为 `maps_weather`、Redis 不可达 fail-open 均已验证
 - **语音输入**：MuMu 与 **Android 真机**均已验证按住说话 → `qwen3-asr-flash` 识别 → 自动发送；`/api/asr/transcribe` 的 multipart/base64/错误码已验证
-- **会话持久化**：服务端落盘文件与重启后上下文保持；客户端 force-stop 重开后从本地恢复；侧栏（默认收起/展开/搜索/选择删除/新对话/记忆入口）交互均验证
+- **会话持久化**：会话历史存 PostgreSQL（`sessions` / `session_messages`，`/health` 的 `sessions:postgres`），启动时自动把旧 `data/sessions/*.json` 导入（线上导入 3 个旧会话实测）；服务重启后上下文保持；客户端 force-stop 重开后从本地恢复；侧栏（默认收起/展开/搜索/选择删除/新对话/记忆入口）交互均验证；未配 `DATABASE_URL` 时回退本地 JSON 文件（`sessions:file`）实测
+- **挂起轮次持久化**：`/api/chat` 返回 `tool_pending` 时 run 写入 Redis（`cat:run:v1:<runId>`，TTL 600s）；本地测试与线上实测「挂起 → 重启 api 容器（`docker restart cat-api-1`）→ `/api/chat/resume` 继续完成」成功，完成后 Redis key 自动删除；Redis 未配置时回退内存（`pendingRuns:memory`）实测
 - **APK**：`expo prebuild` + `assembleRelease` 产出 44 MB 独立 APK（arm64-v8a + x86_64），在 MuMu 安装启动进入对话页、连上云端后端；修复了「只打 arm64 导致 MuMu SoLoader 找不到 `libreactnative.so` 闪退」的问题
 - **阿里云部署**：2C1G + 2G swap，本地 build/save 镜像上传 `docker load` 后 `docker compose up -d --no-build`，`api` + `pgvector` + `redis` 全 healthy；域名 + Caddy HTTPS 后外网 `/health` 200 并打通聊天/记忆/搜索；旧方案 IP+HTTP 也验证过
 - **未验证 / 已知不适用**：iOS（无 Mac，代码为通用写法未实测）；Tavily/博查/Serper 只按官方接口实现未用真实 Key 实测；`get_current_location` 在无 GMS 的模拟器取不到定位；长途火车/航班实时票价依赖 `web_search` 与模型知识，不保证查到
 
 ## 十一、已知限制
 
-- 会话历史落盘在 `DATA_DIR/sessions/<sessionId>.json`（Docker 是 `cat-data` 卷），每条消息带时间戳；发给模型上下文为最近 40 条（`MAX_HISTORY`），单文件最多保留 500 条
-- 客户端多会话存储是单设备本地（AsyncStorage `cat.chat.conversations.v2` / `cat.chat.activeId.v2`，旧单会话自动迁移）；`deviceId` 在 `cat.deviceId.v1`；未做跨设备同步
-- 挂起的 `pendingRuns` 只在内存，10 分钟过期；服务重启会丢弃等待手机执行的当轮（已完成对话不受影响）
+- 会话历史存 PostgreSQL 的 `sessions` / `session_messages` 表（每条消息带 `at` 时间戳，不限制消息数）；未配 `DATABASE_URL` 或连接失败时回退为 `DATA_DIR/sessions/<sessionId>.json`（单文件最多保留 500 条）；无论哪种后端，发给模型的上下文仍是最近 40 条（`MAX_HISTORY`，从 user 消息边界截断）
+- 客户端会话列表仍是单设备本地（AsyncStorage `cat.chat.conversations.v2` / `cat.chat.activeId.v2`，旧单会话自动迁移）；`deviceId` 在 `cat.deviceId.v1`；会话已集中在服务端 PostgreSQL，但还没有账号体系，未做跨设备同步/拉取服务端会话（`GET /api/sessions` 客户端目前只用于删除）
+- 挂起轮次存 Redis（`cat:run:v1:<runId>`，10 分钟 TTL，每次挂起刷新）+ 内存副本；Redis 不可用/未配置时只存内存（此时服务重启会丢等待手机执行的当轮）；多实例部署需共用同一 Redis；等待超过 10 分钟未回传的轮次会过期，需要用户重发
 - 工具在手机端执行，**Web 端不可用日程/定位功能**（会提示）
 - 无工具写操作确认、无鉴权、CORS 全开；限流按 `deviceId` 可被绕过
 - 第三方日历 App 是否显示 Cat 日历里的日程取决于其同步机制

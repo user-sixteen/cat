@@ -12,7 +12,7 @@ import { mapEnabled } from './mcp.js';
 import { deleteMemories, initMemoryStore, listMemories, memoryStoreStatus } from './memory-store.js';
 import { initRedis, redisStatus } from './redis.js';
 import { searchProviderName } from './search.js';
-import { deleteSessions, listSessionMetas } from './session-store.js';
+import { deleteSessions, initSessionStore, listSessionMetas, sessionStoreStatus } from './session-store.js';
 import type { AgentEvent, ClientToolResult } from './types.js';
 
 const app = new Hono();
@@ -57,6 +57,8 @@ app.get('/health', (c) =>
     map: mapEnabled ? 'amap-mcp' : 'off',
     memory: memoryEnabled && memoryStoreStatus().ready ? `pgvector+${config.embeddingModel}` : 'off',
     redis: redisStatus().ready ? 'on' : 'off',
+    sessions: sessionStoreStatus().backend === 'postgres' ? 'postgres' : 'file',
+    pendingRuns: redisStatus().ready ? 'redis' : 'memory',
     time: new Date().toISOString(),
   }),
 );
@@ -149,8 +151,8 @@ app.post('/api/chat/resume', async (c) => {
   return sse(c, (emit, signal) => resumeRun({ runId, results, emit, signal }));
 });
 
-// 对话记录管理：列出 / 批量删除落盘的会话
-app.get('/api/sessions', (c) => c.json({ sessions: listSessionMetas() }));
+// 对话记录管理：列出 / 批量删除会话（PostgreSQL sessions/session_messages，未配 DATABASE_URL 时回退本地文件）
+app.get('/api/sessions', async (c) => c.json({ sessions: await listSessionMetas() }));
 
 app.post('/api/sessions/delete', async (c) => {
   let body: unknown;
@@ -162,7 +164,7 @@ app.post('/api/sessions/delete', async (c) => {
   const input = (body ?? {}) as { ids?: unknown };
   if (!Array.isArray(input.ids)) return c.json({ error: 'ids 需为数组' }, 400);
   const ids = input.ids.filter((x): x is string => typeof x === 'string' && x.length > 0);
-  const deleted = deleteSessions(ids);
+  const deleted = await deleteSessions(ids);
   return c.json({ ok: true, deleted });
 });
 
@@ -318,9 +320,11 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => 
   console.log(
     `Cat server listening on http://${config.host}:${info.port} (llm=${provider.name}, search=${searchProviderName}, map=${mapEnabled ? 'amap-mcp' : 'off'})`,
   );
+  // 会话历史：连接 PostgreSQL（sessions / session_messages）；未配 DATABASE_URL 或失败时回退本地 JSON 文件
   // 长期记忆：连接 PostgreSQL+pgvector 并预热 embedding 模型（失败自动降级，不影响聊天）
   void initMemoryStore().then((ok) => {
     if (ok) warmupEmbedding();
   });
   void initRedis();
+  void initSessionStore();
 });
