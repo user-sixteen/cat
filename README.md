@@ -425,7 +425,3 @@ docker compose down              # 停止并删除容器（数据卷保留；-v 
 3. 语音播报（系统 TTS）/ 实时语音识别（qwen3-asr-flash-realtime）
 4. 主动提醒 / 每日简报（本地通知）
 5. 20–30 条评测脚本（路由、工具选择、时间解析）
-
-## 素材说明
-
-应用图标使用 fan art 角色立绘「Gemini 娘」，来源：[Gender Swap AI · Gemini](https://genderswapai.com/zh-TW/ai-gijinka/gemini)（版权归原作者所有，仅作演示用途）。
