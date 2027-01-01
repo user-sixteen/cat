@@ -5,3 +5,6 @@ dist/
 .env
 .env.local
 server/data/
+mobile/android/
+mobile/ios/
+*.apk
