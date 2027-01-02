@@ -1,5 +1,5 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
+import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { EncodingType, readAsStringAsync } from 'expo-file-system/legacy';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -20,6 +20,7 @@ import {
 } from 'react-native';
 import { deleteMemories, deleteServerSessions, fetchMemories, resumeChat, streamChat, type ClientToolResult, type MemoryItem, type ServerEvent, type ToolCallInfo } from '../api';
 import { transcribeAudio } from '../asr';
+import { VOICE_RECORDING_OPTIONS } from '../recording';
 import { executeDeviceTool } from '../calendar';
 import { getDeviceId } from '../device';
 import {
@@ -164,7 +165,7 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
   const voiceHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingStartRef = useRef<Promise<boolean> | null>(null);
   const recordingStartedRef = useRef(false);
-  const voiceRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const voiceRecorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
   const { width: winWidth } = useWindowDimensions();
   const drawerWidth = Math.min(320, Math.round(winWidth * 0.82));
   const drawerAnim = useRef(new Animated.Value(0)).current;
