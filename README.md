@@ -33,7 +33,7 @@ Cat 是一个面向个人日程与出行场景的移动端 AI 助理 Demo。用�
 | 后端 | Node.js、Hono、TypeScript |
 | 对话模型 | DeepSeek（OpenAI 兼容接口），支持离线 Mock |
 | 长期记忆 | PostgreSQL、pgvector、阿里云 `qwen3.7-text-embedding-flash` |
-| 搜索与地图 | DeepSeek Search API、Tavily / 博查 / Serper、高德地图 MCP |
+| 搜索与地图 | DeepSeek Search API、高德地图 MCP |
 | 缓存与限流 | Redis、ioredis |
 | 语音识别 | 阿里云 `qwen3-asr-flash` |
 | 部署 | Docker、Docker Compose、Caddy |
@@ -82,7 +82,7 @@ Expo App
 │   │   ├── tools.ts              # 基础工具 Schema 与手机端工具名单
 │   │   ├── server-tools.ts       # 搜索、地图工具执行与结果处理
 │   │   ├── mcp.ts                # 高德地图 MCP 客户端
-│   │   ├── search.ts             # 多搜索提供方适配
+│   │   ├── search.ts             # DeepSeek 官方 Search API 封装
 │   │   ├── llm/                  # DeepSeek、Mock 与 Provider 选择
 │   │   ├── session-store.ts      # 会话历史（PostgreSQL / JSON 回退）
 │   │   ├── memory.ts             # 记忆抽取、冲突覆盖与注入

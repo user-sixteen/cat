@@ -24,9 +24,6 @@ export const config = {
   deepseekApiKey: process.env.DEEPSEEK_API_KEY ?? '',
   deepseekBaseUrl: (process.env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com').replace(/\/+$/, ''),
   deepseekModel: process.env.DEEPSEEK_MODEL ?? 'deepseek-chat',
-  tavilyApiKey: process.env.TAVILY_API_KEY ?? '',
-  bochaApiKey: process.env.BOCHA_API_KEY ?? '',
-  serperApiKey: process.env.SERPER_API_KEY ?? '',
   amapMcpKey: (process.env.AMAP_MCP_KEY ?? '').trim(),
   mapMcpUrl:
     (process.env.MAP_MCP_URL ?? '').trim() ||

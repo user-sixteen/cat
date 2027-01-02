@@ -6,22 +6,16 @@ export interface SearchResult {
   snippet: string;
 }
 
-export type SearchProviderName = 'deepseek' | 'tavily' | 'bocha' | 'serper' | 'off';
+export type SearchProviderName = 'deepseek' | 'off';
 
 /**
  * 搜索提供方选择：
- * SEARCH_PROVIDER 显式指定（deepseek / tavily / bocha / serper / off）；
- * auto 时优先 DeepSeek 官方 Search API（复用 DEEPSEEK_API_KEY），其次 tavily → bocha → serper，都没有就关闭。
+ * SEARCH_PROVIDER=off 关闭联网搜索；否则只要配置了 DEEPSEEK_API_KEY 就使用 DeepSeek 官方 Search API。
  */
 export function resolveSearchProvider(): SearchProviderName {
   const forced = (process.env.SEARCH_PROVIDER ?? 'auto').trim().toLowerCase();
   if (forced === 'off' || forced === 'none') return 'off';
-  if (forced === 'deepseek' || forced === 'tavily' || forced === 'bocha' || forced === 'serper') return forced;
-  if (config.deepseekApiKey) return 'deepseek';
-  if (config.tavilyApiKey) return 'tavily';
-  if (config.bochaApiKey) return 'bocha';
-  if (config.serperApiKey) return 'serper';
-  return 'off';
+  return config.deepseekApiKey ? 'deepseek' : 'off';
 }
 
 export const searchProviderName = resolveSearchProvider();
@@ -94,82 +88,6 @@ async function searchDeepSeek(
     .filter((r) => r.url);
 }
 
-interface TavilyResponse {
-  results?: Array<{ title?: string; url?: string; content?: string; snippet?: string }>;
-}
-
-async function searchTavily(query: string, limit: number, signal?: AbortSignal): Promise<SearchResult[]> {
-  const res = await fetchWithTimeout(
-    'https://api.tavily.com/search',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.tavilyApiKey}` },
-      body: JSON.stringify({
-        api_key: config.tavilyApiKey,
-        query,
-        max_results: limit,
-        search_depth: 'basic',
-        include_answer: false,
-      }),
-    },
-    signal,
-  );
-  if (!res.ok) throw new Error(`Tavily 搜索失败 (${res.status})`);
-  const data = (await res.json()) as TavilyResponse;
-  return (data.results ?? [])
-    .slice(0, limit)
-    .map((r) => ({ title: r.title ?? '', url: r.url ?? '', snippet: (r.content ?? r.snippet ?? '').slice(0, 500) }))
-    .filter((r) => r.url);
-}
-
-interface BochaResponse {
-  data?: {
-    webPages?: {
-      value?: Array<{ name?: string; url?: string; summary?: string; snippet?: string }>;
-    };
-  };
-}
-
-async function searchBocha(query: string, limit: number, signal?: AbortSignal): Promise<SearchResult[]> {
-  const res = await fetchWithTimeout(
-    'https://api.bochaai.com/v1/web-search',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.bochaApiKey}` },
-      body: JSON.stringify({ query, count: limit, summary: true, freshness: 'noLimit' }),
-    },
-    signal,
-  );
-  if (!res.ok) throw new Error(`博查搜索失败 (${res.status})`);
-  const data = (await res.json()) as BochaResponse;
-  return (data.data?.webPages?.value ?? [])
-    .slice(0, limit)
-    .map((r) => ({ title: r.name ?? '', url: r.url ?? '', snippet: (r.summary || r.snippet || '').slice(0, 500) }))
-    .filter((r) => r.url);
-}
-
-interface SerperResponse {
-  organic?: Array<{ title?: string; link?: string; snippet?: string }>;
-}
-
-async function searchSerper(query: string, limit: number, signal?: AbortSignal): Promise<SearchResult[]> {
-  const res = await fetchWithTimeout(
-    'https://google.serper.dev/search',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-API-KEY': config.serperApiKey },
-      body: JSON.stringify({ q: query, num: limit, hl: 'zh-cn', gl: 'cn' }),
-    },
-    signal,
-  );
-  if (!res.ok) throw new Error(`Serper 搜索失败 (${res.status})`);
-  const data = (await res.json()) as SerperResponse;
-  return (data.organic ?? [])
-    .slice(0, limit)
-    .map((r) => ({ title: r.title ?? '', url: r.link ?? '', snippet: (r.snippet ?? '').slice(0, 500) }))
-    .filter((r) => r.url);
-}
-
 export async function searchWeb(
   query: string,
   limit = 5,
@@ -181,16 +99,5 @@ export async function searchWeb(
   const q = query.trim();
   if (!q) throw new Error('搜索关键词为空');
   const n = Math.max(1, Math.min(8, Math.trunc(limit) || 5));
-  switch (provider) {
-    case 'deepseek':
-      return searchDeepSeek(q, n, options?.oriQuestion, signal);
-    case 'tavily':
-      return searchTavily(q, n, signal);
-    case 'bocha':
-      return searchBocha(q, n, signal);
-    case 'serper':
-      return searchSerper(q, n, signal);
-    default:
-      throw new Error('联网搜索未启用');
-  }
+  return searchDeepSeek(q, n, options?.oriQuestion, signal);
 }
