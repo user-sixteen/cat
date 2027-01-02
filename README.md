@@ -10,7 +10,7 @@ Cat 是一个面向个人日程与出行场景的移动端 AI 助理 Demo。用�
 - **可挂起的 Agent 循环**：服务端工具直接执行；日历、定位等手机端工具通过 `tool_pending` 挂起，由 App 执行后调用 `/api/chat/resume` 回填结果并继续回答。
 - **工具调用**：接入联网搜索、高德地图 MCP 8 个工具、系统日历增删查以及手机定位，并生成高德路线导航链接。
 - **长期记忆**：异步抽取用户事实、偏好和待办，使用 PostgreSQL + pgvector 保存向量；结合高重要度画像注入与语义召回，并支持记忆查看、删除和清空。
-- **语音输入**：按住录音，松开后经后端代理阿里云 `qwen3-asr-flash` 识别并发送。
+- **语音输入**：按住录音（16kHz 单声道 AAC 32kbps），松开后以 multipart 二进制上传后端，由后端代理阿里云 `qwen3-asr-flash` 识别并自动发送；切到语音模式或按下说话时会预热到后端的连接。
 - **可靠性与降级**：Redis 提供搜索结果、地图结果缓存、按设备限流和每日搜索配额；Redis、数据库或外部工具不可用时自动跳过相关能力。
 - **离线演示**：未配置 DeepSeek Key 时自动使用本地 Mock 模型，能够跑通完整对话与工具调用链路。
 
@@ -64,7 +64,8 @@ Expo App
 │   ├── App.tsx                   # 对话 / 日程页面入口
 │   └── src/
 │       ├── api.ts                # 聊天、SSE、恢复执行、会话与记忆接口
-│       ├── asr.ts                # 录音上传与语音识别
+│       ├── asr.ts                # 录音 multipart 上传、语音识别与连接预热
+│       ├── recording.ts          # 语音录音参数（16kHz 单声道 AAC 32kbps）
 │       ├── calendar.ts           # 系统日历与手机端工具执行器
 │       ├── location.ts           # 定位与坐标系转换
 │       ├── chat-store.ts         # 本地多会话存储
@@ -75,6 +76,7 @@ Expo App
 ├── server/                       # Hono + Node.js + TypeScript 后端
 │   ├── src/
 │   │   ├── index.ts              # HTTP 路由、SSE 与语音识别代理
+│   │   ├── http.ts               # 全局 HTTP 连接池（长 keep-alive）与上游预热
 │   │   ├── agent.ts              # 可挂起的 Agent 主循环
 │   │   ├── run-store.ts          # 挂起轮次存储（Redis + 内存）
 │   │   ├── tools.ts              # 基础工具 Schema 与手机端工具名单
@@ -160,7 +162,7 @@ docker compose up -d --build
 | POST | `/api/sessions/delete` | 批量删除会话 |
 | GET | `/api/memory?userId=` | 查看指定设备的长期记忆 |
 | POST | `/api/memory/delete` | 删除单条或清空设备记忆 |
-| POST | `/api/asr/transcribe` | 上传音频并返回语音识别文本 |
+| POST | `/api/asr/transcribe` | 上传音频并返回语音识别文本（`multipart/form-data` 的 `audio` 文件，或 JSON base64；`format` 支持别名归一化） |
 
 ## 已知不足
 
@@ -172,6 +174,5 @@ docker compose up -d --build
 - 挂起轮次 10 分钟后过期；未配置 Redis 或 Redis 不可用时只保存在内存，服务重启会丢失等待中的轮次。
 - 长期记忆依赖云端 Embedding，记忆文本会发送给阿里云百炼；Embedding 失败时只能注入常驻画像，无法进行语义召回。
 - 外部结果缓存为演示级实现，搜索和地图结果在 TTL 内可能不是最新数据。
-- 语音输入为非实时识别，需要松开按钮后等待结果；尚未支持语音播报。
-- Tavily、博查、Serper 搜索源未全部使用真实 Key 验证；长途火车和航班实时票价依赖搜索与模型结果，无法保证准确。
+- 语音输入为非实时识别（`qwen3-asr-flash` HTTP 接口），需要松开按钮后等待结果；尚未支持语音播报。
 

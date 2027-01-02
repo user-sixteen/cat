@@ -1,3 +1,4 @@
+import './http.js';
 import { randomUUID } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import { Hono, type Context } from 'hono';
@@ -6,6 +7,7 @@ import { streamSSE } from 'hono/streaming';
 import { resumeRun, startRun } from './agent.js';
 import { config, memoryEnabled } from './config.js';
 import { warmupEmbedding } from './embeddings.js';
+import { warmupUpstreams } from './http.js';
 import { checkChatLimits } from './limiter.js';
 import { provider } from './llm/index.js';
 import { mapEnabled } from './mcp.js';
@@ -200,6 +202,17 @@ app.post('/api/memory/delete', async (c) => {
 //   或 multipart/form-data 字段 audio（音频文件），可选 format/language
 const ASR_MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 
+/** 音频格式归一化：把容器/编码别名（mp4 / x-m4a / mpeg / x-wav 等）映射为统一格式名 */
+function normalizeAudioFormat(raw: string): string {
+  const f = raw.trim().toLowerCase().replace(/^\./, '');
+  if (!f) return '';
+  if (f === 'm4a' || f === 'mp4' || f === 'x-m4a' || f === 'mp4a') return 'm4a';
+  if (f === 'mp3' || f === 'mpeg' || f === 'x-mpeg') return 'mp3';
+  if (f === 'wav' || f === 'x-wav' || f === 'wave' || f === 'x-pcm') return 'wav';
+  if (f === 'webm' || f === 'ogg' || f === 'opus' || f === 'pcm' || f === 'aac') return f;
+  return /^[a-z0-9]+$/.test(f) ? f : '';
+}
+
 function extractAsrResult(json: unknown): { text: string; language?: string } {
   const out = (json as { output?: { choices?: Array<{ message?: { content?: unknown; annotations?: unknown } }> } })?.output;
   const msg = out?.choices?.[0]?.message;
@@ -239,24 +252,28 @@ app.post('/api/asr/transcribe', async (c) => {
     if (contentType.includes('multipart/form-data')) {
       const form = await c.req.parseBody();
       const file = form['audio'];
-      if (typeof form['format'] === 'string' && /^[a-z0-9]+$/i.test(form['format'])) format = form['format'];
+      const declared = typeof form['format'] === 'string' ? normalizeAudioFormat(form['format']) : '';
       if (typeof form['language'] === 'string' && form['language']) language = form['language'];
       if (file && typeof file === 'object' && 'arrayBuffer' in file) {
         const buf = Buffer.from(await (file as File).arrayBuffer());
         if (buf.length > ASR_MAX_AUDIO_BYTES) return c.json({ error: '音频文件过大（最大 10MB）' }, 413);
         const fileType = typeof (file as File).type === 'string' ? (file as File).type : '';
-        if (fileType && fileType.startsWith('audio/')) format = fileType.slice(6);
+        const fileName = typeof (file as File).name === 'string' ? (file as File).name : '';
+        const extFromName = fileName.includes('.') ? normalizeAudioFormat(fileName.slice(fileName.lastIndexOf('.') + 1)) : '';
+        const fromMime = fileType.startsWith('audio/') ? normalizeAudioFormat(fileType.slice(6)) : '';
+        // 优先级：表单 format 字段 > 文件名扩展名 > multipart 里的 Content-Type
+        format = declared || extFromName || fromMime || format;
         audioBase64 = buf.toString('base64');
       }
     } else {
       const body = (await c.req.json().catch(() => null)) as { audio?: unknown; format?: unknown; language?: unknown } | null;
       if (body && typeof body.audio === 'string') audioBase64 = body.audio.trim();
-      if (body && typeof body.format === 'string' && /^[a-z0-9]+$/i.test(body.format)) format = body.format;
+      if (body && typeof body.format === 'string') format = normalizeAudioFormat(body.format) || format;
       if (body && typeof body.language === 'string' && body.language) language = body.language;
       // 已经是 data URL 时保留原始前缀（格式以 data URL 为准）
       if (audioBase64.startsWith('data:')) {
         const m = audioBase64.match(/^data:audio\/([a-z0-9.+-]+);base64,/i);
-        if (m) format = m[1].toLowerCase();
+        if (m) format = normalizeAudioFormat(m[1]) || format;
       }
     }
   } catch {
@@ -271,7 +288,7 @@ app.post('/api/asr/transcribe', async (c) => {
   const approxBytes = Math.floor((rawBase64.length * 3) / 4);
   if (approxBytes > ASR_MAX_AUDIO_BYTES) return c.json({ error: '音频数据过大（最大 10MB）' }, 413);
 
-  const mime = format === 'mp3' ? 'audio/mpeg' : format === 'm4a' ? 'audio/mp4' : format === 'pcm' ? 'audio/pcm' : `audio/${format}`;
+  const mime = format === 'mp3' ? 'audio/mpeg' : format === 'm4a' ? 'audio/mp4' : format === 'pcm' ? 'audio/pcm' : format === 'wav' ? 'audio/wav' : `audio/${format}`;
   const dataUrl = audioBase64.startsWith('data:') ? audioBase64 : `data:${mime};base64,${rawBase64}`;
 
   try {
@@ -327,4 +344,6 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => 
   });
   void initRedis();
   void initSessionStore();
+  // 预热上游（DashScope / DeepSeek）连接：DNS + TLS 提前完成，首次请求不再付握手耗时
+  warmupUpstreams();
 });

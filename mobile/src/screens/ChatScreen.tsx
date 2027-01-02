@@ -1,6 +1,5 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
-import { EncodingType, readAsStringAsync } from 'expo-file-system/legacy';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -19,7 +18,7 @@ import {
   View,
 } from 'react-native';
 import { deleteMemories, deleteServerSessions, fetchMemories, resumeChat, streamChat, type ClientToolResult, type MemoryItem, type ServerEvent, type ToolCallInfo } from '../api';
-import { transcribeAudio } from '../asr';
+import { transcribeAudio, warmupAsrConnection } from '../asr';
 import { VOICE_RECORDING_OPTIONS } from '../recording';
 import { executeDeviceTool } from '../calendar';
 import { getDeviceId } from '../device';
@@ -551,6 +550,8 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
         recordingStartedRef.current = false;
         void voiceRecorder.stop().catch(() => {});
       }
+      // 切到语音模式时预热到后端的连接，提前完成 TLS 握手
+      if (mode === 'voice') warmupAsrConnection();
       setInputMode(mode);
     },
     [voiceRecorder],
@@ -566,6 +567,8 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
     holdStartRef.current = Date.now();
     setHolding(true);
     showVoiceHint('');
+    // 按下时顺手预热连接（录音期间并行完成 TLS 握手，松手后上传直接复用）
+    warmupAsrConnection();
     const resetRecorder = async () => {
       try {
         await voiceRecorder.stop();
@@ -658,11 +661,10 @@ export function ChatScreen({ onScheduleChanged }: { onScheduleChanged: () => voi
         return;
       }
       showVoiceHint('识别中…');
-      const base64 = await readAsStringAsync(uri, { encoding: EncodingType.Base64 });
       const ext = (uri.split('.').pop() ?? 'm4a').toLowerCase();
       const format = ['m4a', 'mp4', 'aac'].includes(ext) ? 'm4a' : ext;
-      // 交给后端 /api/asr/transcribe 代理阿里云 qwen3-asr-flash（Key 只放服务端）
-      const result = await transcribeAudio({ audio: base64, format, language: 'zh' });
+      // 音频文件直接 multipart 上传到后端 /api/asr/transcribe（代理阿里云 qwen3-asr-flash，Key 只放服务端）
+      const result = await transcribeAudio({ uri, format, language: 'zh' });
       if (result.ok) {
         const text = result.text.trim();
         if (!text) {
