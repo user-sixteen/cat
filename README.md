@@ -225,6 +225,7 @@ adb install -r app-release.apk
   2. 开启系统长路径（管理员）：`reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1` 后重启。
 - **依赖镜像**（国内加速，可选）：`android/gradle/wrapper/gradle-wrapper.properties` 的 `distributionUrl` 可换腾讯云镜像；`~/.gradle/init.gradle` 可给 Maven 仓库注入阿里云镜像。缓存目录可通过 `GRADLE_USER_HOME`、`ANDROID_USER_HOME` 重定向到大盘。
 - **应用图标**：`mobile/assets/icon.png`（1024）、`android-icon-foreground.png`（自适应前景，内容在安全区）、`splash-icon.png`、`favicon.png` 由 `app.json` 引用；`expo prebuild` 时生成各密度 `res/mipmap-*` 与 `splashscreen_logo`。改图标后重新 `prebuild` 或手动替换 `android/app/src/main/res` 下对应资源再打包。
+- **启动过渡不放大图标**：Android 12+ 的系统启动页会默认把应用图标放大居中显示再缩放淡出。`android/app/src/main/res/values/styles.xml` 的 `Theme.App.SplashScreen` 改为 `windowBackground=@color/splashscreen_background`、`windowSplashScreenBackground=@color/splashscreen_background`、`windowSplashScreenAnimatedIcon=@drawable/splash_blank`（`res/drawable/splash_blank.xml` 为 1dp 透明形状）、`windowSplashScreenAnimationDuration=0`，启动时只显示纯色背景，不再出现放大的图标；`expo prebuild` 会重新生成这些文件，重新 prebuild 后需要再打一次补丁。
 
 ## 六、接口说明
 
